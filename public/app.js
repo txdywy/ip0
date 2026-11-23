@@ -1,12 +1,9 @@
 const ipip = {
   url: "https://myip.ipip.net/json",
+  geo: true,
   read: ({ data }) => ({ ip: data?.ip, details: data?.location }),
 };
 
-const readIpinfo = ({ ip, city, region, country, org }) => ({
-  ip,
-  details: [country, region, city, org],
-});
 const readIp = ({ ip }) => ({ ip });
 
 // Google's authoritative DNS echoes the EDNS client subnet it received from
@@ -18,14 +15,14 @@ const readGoogle = ({ Answer }) => {
     ? Answer.map(({ data }) => (typeof data === "string" ? data.replace(/"/g, "").trim() : ""))
         .find((data) => data.startsWith(prefix))
     : undefined;
-  return { ip: record?.slice(prefix.length), details: ["Google 回显网段"] };
+  return { ip: record?.slice(prefix.length) };
 };
 
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
 const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29tAAAQAAE";
 const readGoogleWire = (bytes) => {
   const text = new TextDecoder("latin1").decode(bytes);
-  return { ip: text.match(/edns0-client-subnet ([\da-f:.]+\/\d+)/i)?.[1], details: ["Google 回显网段"] };
+  return { ip: text.match(/edns0-client-subnet ([\da-f:.]+\/\d+)/i)?.[1] };
 };
 
 const groups = {
@@ -39,6 +36,7 @@ const probes = {
     IPv4: [
       {
         url: "https://uapis.cn/api/v1/network/myip",
+        geo: true,
         read: ({ ip, region, isp }) => ({ ip, details: [region, isp] }),
       },
       ipip,
@@ -54,12 +52,12 @@ const probes = {
   },
   overseas: {
     IPv4: [
-      { url: "https://ipinfo.io/json", read: readIpinfo },
+      { url: "https://ipinfo.io/json", read: readIp },
       { url: "https://api.ipify.org/?format=json", read: readIp },
       { url: "https://api-ipv4.ip.sb/jsonip", read: readIp },
     ],
     IPv6: [
-      { url: "https://v6.ipinfo.io/json", read: readIpinfo },
+      { url: "https://v6.ipinfo.io/json", read: readIp },
       { url: "https://api6.ipify.org/?format=json", read: readIp },
       { url: "https://api-ipv6.ip.sb/jsonip", read: readIp },
     ],
@@ -82,6 +80,7 @@ const probes = {
 const timeoutMs = 4500;
 const refresh = document.querySelector("#refresh");
 const summary = document.querySelector("#summary");
+const progress = document.querySelector("#progress");
 const ipv6Count = document.querySelector("#ipv6-count");
 const rowTemplate = document.querySelector("#address-row");
 
@@ -204,16 +203,15 @@ function requestDomesticIPv6(url, signal) {
 async function fetchAddress(provider, family) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const started = performance.now();
   try {
     const request = provider.request ?? requestJson;
     const { ip, details = [] } = provider.read(await request(provider.url, controller.signal));
+    const latency = Math.round(performance.now() - started);
     const address = getAddress(ip);
     if (!address) throw new Error("无有效 IP");
     if (address.family !== family) throw new Error(`连接走了 ${address.family}，未走 ${family}`);
-    const metadata = (Array.isArray(details) ? details : [details])
-      .filter((part) => typeof part === "string" && part.trim())
-      .map((part) => part.trim());
-    return { ...address, details: [...new Set(metadata)] };
+    return { ...address, latency, details: cleanParts(details) };
   } catch (error) {
     if (controller.signal.aborted) throw new Error("请求超时");
     if (error instanceof TypeError) throw new Error("网络或跨域请求失败");
@@ -224,51 +222,178 @@ async function fetchAddress(provider, family) {
   }
 }
 
-function showDetails(probe) {
+function cleanParts(parts) {
+  const list = (Array.isArray(parts) ? parts : [parts])
+    .filter((part) => typeof part === "string" && part.trim())
+    .map((part) => part.trim());
+  return [...new Set(list)];
+}
+
+// Free, keyless, CORS-enabled IP databases. Results are cached per address.
+const geoProviders = [
+  {
+    host: "ipwho.is",
+    url: (ip) => `https://ipwho.is/${encodeURIComponent(ip)}?lang=zh-CN&fields=success,message,country,region,city,connection`,
+    read: ({ success, message, country, region, city, connection = {} }) => {
+      if (success === false) throw new Error(message || "查询失败");
+      return {
+        place: [country, region, city],
+        network: [connection.org || connection.isp, connection.asn ? `AS${connection.asn}` : ""],
+      };
+    },
+  },
+  {
+    host: "ipapi.is",
+    url: (ip) => `https://api.ipapi.is/?q=${encodeURIComponent(ip)}`,
+    read: ({ error, country, region, city, company, asn }) => {
+      if (error) throw new Error(error);
+      const [number, ...name] = typeof asn === "string" ? asn.split(" ") : [];
+      return {
+        place: [country, region, city],
+        network: [company?.name ?? company ?? name.join(" "), number],
+      };
+    },
+  },
+];
+const geoCache = new Map();
+
+function formatPlace(parts) {
+  // Skip a part that an earlier one already covers, e.g. "上海" after "上海市".
+  return cleanParts(parts)
+    .filter((part, index, list) => !list.slice(0, index).some((earlier) => earlier.startsWith(part)))
+    .join(" ");
+}
+
+async function lookupGeo(ip) {
+  if (!geoCache.has(ip)) {
+    geoCache.set(ip, (async () => {
+      for (const provider of geoProviders) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const { place, network } = provider.read(await requestJson(provider.url(ip), controller.signal));
+          const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
+          if (text) return { text, host: provider.host };
+        } catch {
+          // Try the next database.
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      geoCache.delete(ip);
+      return null;
+    })());
+  }
+  return geoCache.get(ip);
+}
+
+async function showGeo(probe) {
+  const { row, result, geoFromProbe } = probe;
+  const geo = row.querySelector("[data-geo]");
+  const text = row.querySelector("[data-geo-text]");
+  const source = row.querySelector("[data-geo-source]");
+  geo.hidden = false;
+  if (geoFromProbe && result.details.length) {
+    text.textContent = result.details.join(" · ");
+    source.textContent = geoFromProbe;
+    return;
+  }
+  geo.dataset.loading = "";
+  text.textContent = "正在查询归属地";
+  source.textContent = "";
+  const info = await lookupGeo(result.ip.split("/")[0]);
+  if (probe.result !== result) return;
+  delete geo.dataset.loading;
+  text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
+  source.textContent = info?.host ?? "";
+}
+
+function showNotes(probe) {
   const details = probe.row.querySelector("[data-details]");
-  const parts = [...(probe.result?.details ?? []), ...(probe.notes ?? [])];
-  details.textContent = parts.join(" · ");
-  details.hidden = parts.length === 0;
+  details.textContent = probe.notes.join(" · ");
+  details.hidden = probe.notes.length === 0;
+}
+
+function setLatency(element, ms) {
+  element.hidden = ms === undefined;
+  if (ms === undefined) return;
+  element.textContent = `${ms} ms`;
+  element.dataset.speed = ms < 300 ? "fast" : ms < 1000 ? "medium" : "slow";
+}
+
+let finished = 0;
+function markFinished() {
+  finished += 1;
+  progress.style.setProperty("--done", finished / addressRows.length);
+  summary.textContent = `正在检测 · 已完成 ${finished} / ${addressRows.length}`;
 }
 
 async function testProbe(probe) {
   const { row, family, providers } = probe;
+  const card = row.closest(".card");
   const status = row.querySelector("[data-status]");
+  const latency = row.querySelector("[data-latency]");
   const source = row.querySelector("[data-source]");
   const readout = row.querySelector("[data-ip]");
-  const details = row.querySelector("[data-details]");
+  const geo = row.querySelector("[data-geo]");
   const copy = row.querySelector("[data-copy]");
   probe.result = null;
   probe.notes = [];
-  setStatus(status, "检测中");
-  readout.textContent = "—";
-  details.textContent = "等待端点回显";
-  details.hidden = false;
+  showNotes(probe);
+  row.dataset.state = "loading";
+  card.dataset.busy = "";
+  readout.textContent = "";
+  geo.hidden = true;
   copy.disabled = true;
   copy.textContent = "复制";
+  setLatency(latency);
+
+  const started = performance.now();
+  let attempt = "";
+  const tick = () => {
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    setStatus(status, `${attempt}检测中 ${seconds} s`, "loading");
+  };
+  tick();
+  const ticker = setInterval(tick, 100);
 
   const failures = [];
-  for (const provider of providers) {
-    const host = new URL(provider.url).hostname;
-    source.href = provider.url;
-    source.textContent = host;
+  try {
+    for (const [index, provider] of providers.entries()) {
+      const host = new URL(provider.url).hostname;
+      source.href = provider.url;
+      source.textContent = host;
+      attempt = index ? `备用 ${index}/${providers.length - 1} · ` : "";
+      tick();
 
-    try {
-      probe.result = await fetchAddress(provider, family);
-      readout.textContent = probe.result.ip;
-      showDetails(probe);
-      const kind = probe.result.prefix === undefined ? " IP" : "网段";
-      setStatus(status, failures.length ? `备用端点取得${kind}` : `已取得${kind}`, "success");
-      copy.disabled = false;
-      return true;
-    } catch (error) {
-      failures.push(`${host}（${error.message}）`);
+      try {
+        probe.result = await fetchAddress(provider, family);
+        probe.geoFromProbe = provider.geo ? host : "";
+        clearInterval(ticker);
+        row.dataset.state = "success";
+        readout.textContent = probe.result.ip;
+        setLatency(latency, probe.result.latency);
+        const kind = probe.result.prefix === undefined ? " IP" : "网段";
+        setStatus(status, failures.length ? `备用端点取得${kind}` : `已取得${kind}`, "success");
+        copy.disabled = false;
+        void showGeo(probe);
+        return true;
+      } catch (error) {
+        failures.push(`${host}（${error.message}）`);
+      }
     }
+    clearInterval(ticker);
+    row.dataset.state = "error";
+    readout.textContent = "—";
+    setStatus(status, "未测到 IP", "error");
+    probe.notes = failures;
+    showNotes(probe);
+    return false;
+  } finally {
+    clearInterval(ticker);
+    if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
+    markFinished();
   }
-
-  setStatus(status, "未测到 IP", "error");
-  details.textContent = failures.join("；");
-  return false;
 }
 
 // Google only reveals a subnet, so say which full address from the other columns it covers.
@@ -281,15 +406,19 @@ function compareGoogle(probes) {
     } else if (peers.length) {
       google.notes = [`与${peers.map((peer) => groups[peer.group]).join("、")}出口均不同`];
     }
-    showDetails(google);
+    showNotes(google);
   }
 }
 
 async function runChecks() {
   refresh.disabled = true;
   refresh.textContent = "检测中…";
-  summary.textContent = "浏览器正在分别访问各探测端点…";
-  setStatus(ipv6Count, "检测中");
+  finished = 0;
+  progress.style.setProperty("--done", 0);
+  progress.dataset.state = "running";
+  summary.textContent = `正在检测 · 已完成 0 / ${addressRows.length}`;
+  setStatus(ipv6Count, "检测中", "loading");
+  const started = performance.now();
   try {
     const results = await Promise.all(addressRows.map(testProbe));
     compareGoogle(addressRows);
@@ -297,11 +426,13 @@ async function runChecks() {
       const rows = addressRows.filter((probe) => probe.family === family);
       return `${rows.filter((probe) => probe.result).length} / ${rows.length}`;
     };
-    summary.textContent = `IPv4 已取得 ${count("IPv4")}，IPv6 已取得 ${count("IPv6")}（展开下方查看）`;
+    const total = ((performance.now() - started) / 1000).toFixed(1);
+    summary.textContent = `检测完成，用时 ${total} s · IPv4 已取得 ${count("IPv4")} · IPv6 已取得 ${count("IPv6")}（展开下方查看）`;
     const ipv6Received = addressRows.some((probe) => probe.family === "IPv6" && probe.result);
     setStatus(ipv6Count, `${count("IPv6")} 已取得`, ipv6Received ? "success" : "error");
     return results;
   } finally {
+    progress.dataset.state = "done";
     refresh.disabled = false;
     refresh.textContent = "重新检测";
   }
