@@ -10,7 +10,9 @@
 | 从海外测试 | `ipinfo.io/json`，备用 `api.ipify.org`、`api-ipv4.ip.sb` | `v6.ipinfo.io/json`，备用 `api6.ipify.org`、`api-ipv6.ip.sb` |
 | 从 Google 测试 | `dns.google/resolve`，备用 `8.8.8.8`、`8.8.4.4` | `dns64.dns.google/resolve`，备用同域名的 `/dns-query` |
 
-六路探测并行发出，每行只接受匹配的地址族，页面显示实际响应的域名。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
+六路探测并行发出，每行只接受匹配的地址族，页面显示实际响应的域名和响应耗时（毫秒）。检测过程中每行显示实时计时和当前尝试的备用端点，页面顶部进度条显示已完成的路数。
+
+取得 IP 后，页面向免费 IP 数据库 `ipwho.is`（中文结果，无需密钥）查询归属地和运营商，失败时改用 `api.ipapi.is`，同一 IP 只查一次。国内栏直接使用 `uapis.cn` 或 `myip.ipip.net` 自带的归属地。Google 栏按网段首地址查询。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
 
 “从 Google 测试”查询 `o-o.myaddr.l.google.com` 的 TXT 记录：Google 权威 DNS 返回它从 Google Public DNS 收到的 EDNS 客户端网段，即 Google 看到的访客地址（IPv4 截断为 /24，IPv6 截断为 /56）。该网段包含国内或海外栏的 IP 时，页面标出与哪一栏一致。`dns.google` 是双栈域名，浏览器优先走 IPv6 时，IPv4 行改用 `8.8.8.8` 和 `8.8.4.4`；这两个 IP 字面量不经过域名分流规则，命中备用端点时结果只反映 IP 规则。IPv6 行使用只有 AAAA 记录的 `dns64.dns.google`，必定经 IPv6 连接；客户端没有 IPv6 时这一行显示请求失败。
 
