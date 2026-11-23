@@ -7,6 +7,7 @@ const readIpinfo = ({ ip, city, region, country, org }) => ({
   ip,
   details: [country, region, city, org],
 });
+const readIp = ({ ip }) => ({ ip });
 
 const probes = {
   domestic: {
@@ -20,15 +21,21 @@ const probes = {
     IPv6: [
       {
         url: "https://ipv6.testipv6.cn/ip/",
-        read: ({ ip }) => ({ ip }),
+        read: readIp,
         request: requestDomesticIPv6,
       },
       ipip,
     ],
   },
   overseas: {
-    IPv4: [{ url: "https://api.ipify.org/?format=json", read: ({ ip }) => ({ ip }) }],
-    IPv6: [{ url: "https://api6.ipify.org/?format=json", read: ({ ip }) => ({ ip }) }],
+    IPv4: [
+      { url: "https://api.ipify.org/?format=json", read: readIp },
+      { url: "https://api-ipv4.ip.sb/jsonip", read: readIp },
+    ],
+    IPv6: [
+      { url: "https://api6.ipify.org/?format=json", read: readIp },
+      { url: "https://api-ipv6.ip.sb/jsonip", read: readIp },
+    ],
   },
   proxy: {
     IPv4: [{ url: "https://ipinfo.io/json", read: readIpinfo }],

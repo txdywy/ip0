@@ -9,7 +9,7 @@
 | 代理分流参考 | `ipinfo.io/json` | `v6.ipinfo.io/json` |
 | Google 连通性 | `ipv4.google.com` 的 PNG 资源 | `ipv6.google.com` 的 PNG 资源 |
 
-六路 IP 探测并行发出，每行只接受匹配的地址族。国内两路均可回退到 `myip.ipip.net/json`，并显示实际响应的域名。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。第三栏的 IP 取自 IPinfo，Google 两路资源加载状态单独显示。第三方接口的跨域策略和服务区域可能变化。
+六路 IP 探测并行发出，每行只接受匹配的地址族。国内两路均可回退到 `myip.ipip.net/json`，普通海外两路可回退到各自的 IP.SB 专用端点。页面显示实际响应的域名。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。第三栏的 IP 取自 IPinfo，Google 两路资源加载状态单独显示。第三方接口的跨域策略和服务区域可能变化。
 
 ## 本地运行
 
