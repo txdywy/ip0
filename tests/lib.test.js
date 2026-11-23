@@ -30,8 +30,14 @@ test("Google readers extract the client subnet", () => {
   const json = { Answer: [{ data: "172.217.1.1" }, { data: "\"edns0-client-subnet 1.2.3.0/24\"" }] };
   assert.equal(readGoogle(json).ip, "1.2.3.0/24");
   assert.equal(readGoogle({}).ip, undefined);
+  const noPrefix = { data: '"edns0-client-subnet 1.2.3.4"' };
+  const zeroPrefix = { data: '"edns0-client-subnet 0.0.0.0/0"' };
+  assert.equal(readGoogle({ Answer: [noPrefix, null, zeroPrefix] }).ip, undefined);
+  assert.equal(readGoogle({ Answer: [zeroPrefix, ...json.Answer] }).ip, "1.2.3.0/24");
   const wire = new TextEncoder().encode("\u0000&edns0-client-subnet 2001:db8:1::/56\u0000");
   assert.equal(readGoogleWire(wire).ip, "2001:db8:1::/56");
+  const noSubnet = new TextEncoder().encode("\u0000&edns0-client-subnet ::/0\u0000");
+  assert.equal(readGoogleWire(noSubnet).ip, undefined);
 });
 
 test("country names map to flags", () => {
@@ -54,7 +60,7 @@ test("geo readers normalise both databases", () => {
   assert.equal(formatPlace(["中国", "上海市", "上海", ""]), "中国 上海市");
 });
 
-test("latency grades depend on connection reuse", () => {
+test("latency grades distinguish initial and follow-up samples", () => {
   assert.equal(speedOf(100), "fast");
   assert.equal(speedOf(300), "medium");
   assert.equal(speedOf(300, false), "fast");
@@ -75,4 +81,10 @@ test("reserved ranges are named instead of looked up", () => {
   assert.equal(reservedLabel(getAddress("192.168.1.0/24")), "内网地址");
   assert.equal(reservedLabel(getAddress("45.76.10.20")), "");
   assert.equal(reservedLabel(getAddress("2a09:bac1:7680::/56")), "");
+  assert.equal(reservedLabel(getAddress("100.64.0.0/8")), "");
+  assert.equal(reservedLabel(getAddress("192.0.2.0/25")), "文档示例地址");
+  assert.equal(reservedLabel(getAddress("198.51.100.9")), "文档示例地址");
+  assert.equal(reservedLabel(getAddress("203.0.113.8")), "文档示例地址");
+  assert.equal(reservedLabel(getAddress("3fff::1")), "文档示例地址");
+  assert.equal(reservedLabel(getAddress("::")), "未指定地址");
 });

@@ -1,5 +1,6 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=39f2550a14";
-import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=42529daf63";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=bf6115d3af";
+import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=70a9458797";
+import { createProbeRunner } from "./probe-runner.js?v=199d9d99fb";
 
 const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
@@ -27,6 +28,85 @@ const fetchOptions = {
   referrerPolicy: "no-referrer",
 };
 
+// The sandbox owns the network timing. It takes another sample only when this endpoint wins.
+async function requestFrame(url, signal) {
+  const iframe = document.createElement("iframe");
+  iframe.hidden = true;
+  iframe.title = "Cloudflare 探测";
+  iframe.sandbox = "allow-scripts";
+  iframe.referrerPolicy = "no-referrer";
+  iframe.src = "./probe/";
+  const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表" };
+
+  function sampleFrame(signal, initial) {
+    return new Promise((resolve, reject) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      let timer;
+      let sent = false;
+
+      function finish(error, value) {
+        clearTimeout(timer);
+        window.removeEventListener("message", onMessage);
+        signal?.removeEventListener("abort", onAbort);
+        if (error) reject(error);
+        else resolve(value);
+      }
+      function onAbort() {
+        finish(signal.reason);
+      }
+      function sendProbe() {
+        if (sent) return;
+        sent = true;
+        clearTimeout(timer);
+        // Give the child time to report its own timeout and measured duration.
+        timer = setTimeout(() => finish(new Error("请求超时")), timeoutMs + 250);
+        iframe.contentWindow.postMessage({ type: "ip0-probe", id, url, timeout: timeoutMs, single: true }, "*");
+      }
+      function onMessage(event) {
+        if (event.source !== iframe.contentWindow || event.origin !== "null") return;
+        const data = event.data;
+        if (initial && data?.type === "ip0-probe-ready") sendProbe();
+        if (!sent || data?.type !== "ip0-probe-result" || data.id !== id || data.phase === "reused") return;
+        if (data.error) {
+          const elapsed = Number.isFinite(data.ms) ? `（${(data.ms / 1000).toFixed(1)} s）` : "";
+          finish(new Error(`${errors[data.error] ?? data.error}${elapsed}`));
+        } else {
+          finish(null, { data: data.body, ms: data.ms });
+        }
+      }
+
+      if (signal?.aborted) return onAbort();
+      window.addEventListener("message", onMessage);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (initial) {
+        timer = setTimeout(() => finish(new Error("探测页面加载超时")), frameLoadMs);
+        document.body.append(iframe);
+      } else {
+        sendProbe();
+      }
+    });
+  }
+
+  const dispose = () => iframe.remove();
+  try {
+    const first = await sampleFrame(signal, true);
+    return {
+      ...first,
+      dispose,
+      async repeat(signal) {
+        try {
+          return await sampleFrame(signal, false);
+        } finally {
+          dispose();
+        }
+      },
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
 const requesters = {
   async json(url, signal) {
     const response = await fetch(url, { ...fetchOptions, signal });
@@ -42,60 +122,6 @@ const requesters = {
     const response = await fetch(url, { ...fetchOptions, signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
-  },
-  // IP-literal trace pages run in public/probe/, whose own CSP can name IPv6 literals.
-  frame(url, signal) {
-    const iframe = document.createElement("iframe");
-    iframe.hidden = true;
-    iframe.title = "Cloudflare 探测";
-    iframe.sandbox = "allow-scripts";
-    iframe.referrerPolicy = "no-referrer";
-    iframe.src = "./probe/";
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表" };
-    const describe = ({ error, ms }) => `${errors[error] ?? error}${Number.isFinite(ms) ? `（${(ms / 1000).toFixed(1)} s）` : ""}`;
-    let settleReused;
-    const reused = new Promise((resolve) => (settleReused = resolve));
-    const lingering = setTimeout(() => cleanup(), timeoutMs * 2 + frameLoadMs);
-
-    function cleanup() {
-      clearTimeout(lingering);
-      window.removeEventListener("message", onMessage);
-      signal.removeEventListener("abort", onAbort);
-      iframe.remove();
-      settleReused(null);
-    }
-    let resolveFirst;
-    let rejectFirst;
-    function onMessage(event) {
-      if (event.source !== iframe.contentWindow || event.origin !== "null") return;
-      const data = event.data;
-      if (data?.type === "ip0-probe-ready") {
-        iframe.contentWindow.postMessage({ type: "ip0-probe", id, url, timeout: timeoutMs }, "*");
-        return;
-      }
-      if (data?.type !== "ip0-probe-result" || data.id !== id) return;
-      if (data.error) {
-        cleanup();
-        rejectFirst(new Error(describe(data)));
-      } else if (data.phase === "first") {
-        resolveFirst({ timed: true, data: data.body, ms: data.ms, reused });
-      } else if (data.phase === "reused") {
-        settleReused(Number.isFinite(data.ms) ? data.ms : null);
-        cleanup();
-      }
-    }
-    function onAbort() {
-      cleanup();
-      rejectFirst(signal.reason);
-    }
-    return new Promise((resolve, reject) => {
-      resolveFirst = resolve;
-      rejectFirst = reject;
-      window.addEventListener("message", onMessage);
-      signal.addEventListener("abort", onAbort, { once: true });
-      document.body.append(iframe);
-    });
   },
   jsonp(url, signal) {
     // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
@@ -140,16 +166,15 @@ const hostOf = (provider) => new URL(provider.url).hostname;
 
 // One request with its own timeout. `signal` cancels it early when another endpoint won.
 async function request(provider, signal) {
+  if (signal?.aborted) throw signal.reason;
+  if (provider.request === "frame") return requestFrame(provider.url, signal);
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal?.addEventListener("abort", cancel, { once: true });
-  // A probe frame times its own fetch, so give it room to load first.
-  const timeout = setTimeout(cancel, provider.request === "frame" ? timeoutMs + frameLoadMs : timeoutMs);
+  const timeout = setTimeout(cancel, timeoutMs);
   const started = performance.now();
   try {
     const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
-    // The probe frame times the fetch itself, which leaves out the frame's own load time.
-    if (data?.timed) return { data: data.data, ms: data.ms, reused: data.reused };
     return { data, ms: Math.round(performance.now() - started) };
   } catch (error) {
     if (signal?.aborted) throw new Error("已取消");
@@ -164,144 +189,84 @@ async function request(provider, signal) {
   }
 }
 
-async function fetchAddress(provider, signal) {
-  const { data, ms, reused } = await request(provider, signal);
+function readAddress(provider, data) {
   const { ip, details, extra } = provider.read(data);
   const address = getAddress(ip);
   if (!address) throw new Error("无有效 IP");
-  return { ...address, latency: ms, reused, details: cleanParts(details), extra: cleanParts(extra) };
+  return { ...address, details: cleanParts(details), extra: cleanParts(extra) };
 }
 
-// Dual-stack answers are shared by both rows of a column within one run.
-let shared = new Map();
-const resetShared = () => (shared = new Map());
-function fetchShared(provider) {
-  if (!shared.has(provider.url)) shared.set(provider.url, fetchAddress(provider));
-  return shared.get(provider.url);
-}
-
-function untilAborted(promise, signal) {
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(new Error("已取消"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
-
-async function attempt(provider, family, signal) {
-  const result = provider.stack === "dual"
-    ? await untilAborted(fetchShared(provider), signal)
-    : await fetchAddress(provider, signal);
-  if (result.family !== family) {
-    throw new Error(`连接走了 ${result.family}`);
-  }
-  return result;
-}
-
-// Try endpoints in order. A failure starts the next one at once; a slow endpoint
-// gets company after hedgeMs, except endpoints marked lastResort, which only start
-// once everything before them has failed. The first success wins and cancels the rest.
-function race(probe, onAttempt) {
-  const { providers, family } = probe;
-  const controller = new AbortController();
-  const failures = new Map();
-  let next = 0;
-  let pending = 0;
-  let settled = false;
-  let hedge;
-
-  return new Promise((resolve) => {
-    const finish = (outcome) => {
-      settled = true;
-      clearTimeout(hedge);
-      controller.abort();
-      resolve({ ...outcome, failures });
-    };
-    const launch = (hedged = false) => {
-      clearTimeout(hedge);
-      if (settled) return;
-      // A last-resort endpoint waits until every earlier attempt has failed.
-      if (providers[next]?.lastResort && (hedged || pending > 0)) return;
-      if (next >= providers.length) {
-        if (pending === 0) finish({});
-        return;
-      }
-      const index = next++;
-      const provider = providers[index];
-      pending += 1;
-      onAttempt(index, provider);
-      attempt(provider, family, controller.signal).then(
-        (result) => {
-          if (!settled) finish({ result, provider, index });
-        },
-        (error) => {
-          pending -= 1;
-          if (settled) return;
-          failures.set(index, error.message);
-          launch();
-        },
-      );
-      hedge = setTimeout(() => launch(true), hedgeMs);
-    };
-    launch();
-  });
-}
-
-// Time a second request on the now-open connection, which is close to one round trip.
-async function measureReused(provider) {
+async function fetchAddress(provider, signal) {
+  const { data, ms, repeat, dispose } = await request(provider, signal);
   try {
-    return (await request(provider)).ms;
-  } catch {
-    return null;
+    return { ...readAddress(provider, data), latency: ms, repeat, dispose };
+  } catch (error) {
+    dispose?.();
+    throw error;
   }
 }
 
-// Lookups are kept for a day in localStorage, which saves the free databases'
-// quotas and makes repeat visits faster. Storage may be unavailable; that is fine.
+async function measureAgain(provider, result, signal) {
+  if (provider.request === "jsonp" || provider.quota) return { state: "skipped" };
+  try {
+    const { data, ms } = await (result.repeat ? result.repeat(signal) : request(provider, signal));
+    const next = readAddress(provider, data);
+    if (next.ip !== result.ip || next.family !== result.family) return { state: "changed" };
+    return { state: "matched", ms };
+  } catch {
+    return { state: "failed" };
+  }
+}
+
+// Keep lookups in this page's memory and remove keys written by older releases.
 const geoTtlMs = 24 * 60 * 60 * 1000;
-const geoKey = (ip) => `ip0:geo:${ip}`;
-function readStoredGeo(ip) {
+const geoCacheLimit = 64;
+const geoCache = new Map();
+const pendingGeo = new Map();
+
+function clearLegacyGeoStorage() {
   try {
-    const stored = JSON.parse(localStorage.getItem(geoKey(ip)));
-    if (stored && Date.now() - stored.at < geoTtlMs && typeof stored.text === "string") return stored;
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith("ip0:geo:")) localStorage.removeItem(key);
+    }
   } catch {
-    // Ignore unreadable entries.
+    // Storage is unavailable.
+  }
+}
+
+async function fetchGeo(ip) {
+  for (const provider of geoProviders) {
+    try {
+      const { data } = await request({ url: provider.url(ip) });
+      const { code, place, network } = provider.read(data);
+      const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
+      if (text) return { text, host: provider.host, flag: flagEmoji(code) };
+    } catch {
+      // Try the next database.
+    }
   }
   return null;
 }
-function storeGeo(ip, info) {
-  try {
-    localStorage.setItem(geoKey(ip), JSON.stringify({ ...info, at: Date.now() }));
-  } catch {
-    // Private mode or a full quota.
-  }
-}
 
-const geoCache = new Map();
-function lookupGeo(ip) {
-  if (!geoCache.has(ip)) {
-    geoCache.set(ip, (async () => {
-      const stored = readStoredGeo(ip);
-      if (stored) return { text: stored.text, host: stored.host, flag: stored.flag ?? "" };
-      for (const provider of geoProviders) {
-        try {
-          const { data } = await request({ url: provider.url(ip) });
-          const { code, place, network } = provider.read(data);
-          const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
-          if (text) {
-            const info = { text, host: provider.host, flag: flagEmoji(code) };
-            storeGeo(ip, info);
-            return info;
-          }
-        } catch {
-          // Try the next database.
-        }
-      }
-      geoCache.delete(ip);
-      return null;
-    })());
+async function lookupGeo(ip) {
+  const now = Date.now();
+  for (const [key, entry] of geoCache) {
+    if (entry.expiresAt <= now) geoCache.delete(key);
   }
-  return geoCache.get(ip);
+  const stored = geoCache.get(ip);
+  if (stored) return stored.info;
+  if (!pendingGeo.has(ip)) {
+    const lookup = fetchGeo(ip).then((info) => {
+      if (info) {
+        if (geoCache.size >= geoCacheLimit) geoCache.delete(geoCache.keys().next().value);
+        geoCache.set(ip, { info, expiresAt: Date.now() + geoTtlMs });
+      }
+      return info;
+    }).finally(() => pendingGeo.delete(ip));
+    pendingGeo.set(ip, lookup);
+  }
+  return pendingGeo.get(ip);
 }
 
 async function showGeo(probe) {
@@ -311,20 +276,20 @@ async function showGeo(probe) {
   const source = row.querySelector("[data-geo-source]");
   const flag = row.querySelector("[data-flag]");
   geo.hidden = false;
-  if (geoFromProbe && result.details.length) {
-    // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
-    const country = result.details[0].split(/\s+/)[0];
-    flag.textContent = flagEmoji(countryCode(country));
-    text.textContent = result.details.join(" · ");
-    source.textContent = geoFromProbe;
-    return;
-  }
   // Private and special-purpose ranges have no meaningful location to look up.
   const reserved = reservedLabel(result);
   if (reserved) {
     flag.textContent = "";
     text.textContent = reserved;
     source.textContent = "";
+    return;
+  }
+  if (geoFromProbe && result.details.length) {
+    // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
+    const country = result.details[0].split(/\s+/)[0];
+    flag.textContent = flagEmoji(countryCode(country));
+    text.textContent = result.details.join(" · ");
+    source.textContent = geoFromProbe;
     return;
   }
   geo.dataset.loading = "";
@@ -346,50 +311,49 @@ function showNotes(probe) {
   details.hidden = notes.length === 0;
 }
 
-function setLatency(element, first, reused) {
+const sampleDescriptions = {
+  pending: "正在复测",
+  skipped: "此端点只测一次",
+  failed: "复测失败",
+  changed: "复测返回的地址已变化",
+  matched: "复测回显与首次一致",
+};
+
+function setLatency(element, first, sample = { state: "pending" }) {
   element.hidden = first === undefined;
   if (first === undefined) return;
   const value = element.querySelector("[data-latency-value]");
   const extra = element.querySelector("[data-latency-first]");
-  if (reused === undefined) {
-    value.textContent = `首连 ${first} ms`;
-    extra.textContent = "";
-    element.dataset.speed = "pending";
-    element.title = "首次连接耗时，含 DNS 解析、握手和代理转发；正在测量复用连接的延迟";
-  } else if (reused === null) {
-    value.textContent = `首连 ${first} ms`;
-    extra.textContent = "";
-    element.dataset.speed = speedOf(first, false);
-    element.title = "首次连接耗时，含 DNS 解析、握手和代理转发；复用连接测量失败";
-  } else {
-    value.textContent = `${reused} ms`;
-    extra.textContent = `首连 ${first}`;
-    element.dataset.speed = speedOf(reused);
-    element.title = `复用连接的请求耗时，接近一次往返；首次连接 ${first} ms，含 DNS 解析、握手和代理转发`;
-  }
+  const matched = sample.state === "matched";
+  value.textContent = matched ? `复测 ${sample.ms} ms` : `首次 ${first} ms`;
+  extra.textContent = matched ? `首次 ${first} ms` : "";
+  element.dataset.speed = sample.state === "pending" ? "pending" : speedOf(matched ? sample.ms : first, matched);
+  element.title = `${sampleDescriptions[sample.state]}。首次请求 ${first} ms`;
 }
 
 let finished = 0;
 function markFinished() {
   finished += 1;
-  progress.style.setProperty("--done", finished / addressRows.length);
-  summaryProgress.textContent = `正在检测 · 已完成 ${finished} / ${addressRows.length}`;
+  progress.style.setProperty("--done", finished / mainRows.length);
+  summaryProgress.textContent = `正在检测 · 已完成 ${finished} / ${mainRows.length}`;
 }
 
 function fallbackNotes(outcome, providers) {
   const notes = [];
   for (let index = 0; index < outcome.index; index += 1) {
-    const reason = outcome.failures.get(index) ?? `${hedgeMs / 1000} s 内未响应`;
+    const reason = outcome.failures.get(index)?.message ?? "备用结果返回时仍未完成";
     notes.push(`${hostOf(providers[index])}：${reason}`);
   }
   if (notes.length) notes.push(`已改用 ${hostOf(outcome.provider)}`);
   // Only worth saying when a domain-based primary fell back to an IP literal.
   if (outcome.provider.literal && !providers[0].literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
-  if (!outcome.provider.literal && providers[0].literal) notes.push("IP 直连失败，改经域名访问，可能命中不同的分流规则");
+  if (!outcome.provider.literal && providers[0].literal) notes.push("按 IP 地址探测失败，改经域名访问，可能命中不同的分流规则");
   return notes;
 }
 
-async function testProbe(probe, onDone = markFinished) {
+let activeProbes = 0;
+
+async function testProbe(probe, race, onDone) {
   const { row, group, providers } = probe;
   const card = row.closest(".card");
   const status = row.querySelector("[data-status]");
@@ -398,6 +362,10 @@ async function testProbe(probe, onDone = markFinished) {
   const readout = row.querySelector("[data-ip]");
   const geo = row.querySelector("[data-geo]");
   const copy = row.querySelector("[data-copy]");
+  probe.sampling?.abort();
+  const sampling = new AbortController();
+  probe.sampling = sampling;
+  activeProbes += 1;
   probe.result = null;
   probe.notes = [];
   probe.compareNotes = [];
@@ -406,6 +374,7 @@ async function testProbe(probe, onDone = markFinished) {
   card.dataset.busy = "";
   readout.textContent = "";
   geo.hidden = true;
+  delete geo.dataset.loading;
   copy.disabled = true;
   copy.textContent = "复制";
   setLatency(latency);
@@ -417,6 +386,7 @@ async function testProbe(probe, onDone = markFinished) {
     setStatus(status, `${label}检测中 ${seconds} s`, "loading");
   };
   const ticker = setInterval(tick, 100);
+  let measurement;
 
   try {
     const outcome = await race(probe, (index, provider) => {
@@ -431,8 +401,12 @@ async function testProbe(probe, onDone = markFinished) {
     if (!outcome.result) {
       row.dataset.state = "error";
       readout.textContent = "—";
-      setStatus(status, `未测到${kind}`, "error");
-      probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index) ?? "未响应"}）`);
+      if (group === "aws" && probe.family === "IPv6" && outcome.failures.get(0)?.family === "IPv4") {
+        setStatus(status, "IPv6 未验证");
+      } else {
+        setStatus(status, `未测到${kind}`, "error");
+      }
+      probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index)?.message ?? "未响应"}）`);
       showNotes(probe);
       return false;
     }
@@ -452,16 +426,18 @@ async function testProbe(probe, onDone = markFinished) {
     showNotes(probe);
     setLatency(latency, result.latency);
     void showGeo(probe);
-    // The probe frame times its own second request; JSONP loads a fresh iframe each
-    // time, so a second request there would not reuse anything.
-    const reused = result.reused ?? (provider.request === "jsonp" || provider.quota ? Promise.resolve(null) : measureReused(provider));
-    void reused.then((ms) => {
-      if (probe.result === result) setLatency(latency, result.latency, ms);
+    measurement = measureAgain(provider, result, sampling.signal).then((sample) => {
+      if (probe.result === result) setLatency(latency, result.latency, sample);
     });
     return true;
   } finally {
     clearInterval(ticker);
     if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
+    void Promise.resolve(measurement).finally(() => {
+      if (probe.sampling === sampling) probe.sampling = null;
+      activeProbes -= 1;
+      if (activeProbes === 0) document.dispatchEvent(new Event("ip0:measurements-done"));
+    });
     onDone();
   }
 }
@@ -475,6 +451,8 @@ function compareGoogle(probes) {
       google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
     } else if (peers.length) {
       google.compareNotes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口均不在此网段`];
+    } else {
+      google.compareNotes = [];
     }
     showNotes(google);
   }
@@ -485,66 +463,105 @@ function tally(rows) {
   return { text: `${received} / ${rows.length}`, state: received ? "success" : "error" };
 }
 
-// Refresh the summary line and the folded panels' counters from the current rows.
-function updateSummary(prefix) {
-  const main = addressRows.filter((probe) => !extraGroups.includes(probe.group));
-  const ipv4 = tally(main.filter((probe) => probe.family === "IPv4"));
-  const ipv6 = tally(main.filter((probe) => probe.family === "IPv6"));
-  const extra = tally(addressRows.filter((probe) => extraGroups.includes(probe.group)));
-  summary.textContent = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text} · 更多检测已取得 ${extra.text}`;
+function updateMainSummary(prefix) {
+  const ipv4 = tally(mainRows.filter((probe) => probe.family === "IPv4"));
+  const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
+  summary.textContent = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text}`;
   setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
-  setStatus(extraCount, `${extra.text} 已取得`, extra.state);
 }
 
-let running = false;
+const runningPanels = new Set();
+const retryingCards = new Set();
 const retryButtons = [];
-function setRunning(value) {
-  running = value;
-  refresh.disabled = value || retryButtons.some((button) => button.dataset.spinning !== undefined);
-  for (const button of retryButtons) button.disabled = value || button.dataset.spinning !== undefined;
+
+const panelFor = (card) => card.closest("#extra-panel") ? "extra" : "main";
+function panelBusy(panel) {
+  return runningPanels.has(panel) || [...retryingCards].some((card) => panelFor(card) === panel);
 }
 
-async function runChecks() {
-  setRunning(true);
+function updateControls() {
+  refresh.disabled = panelBusy("main");
+  for (const button of retryButtons) {
+    const card = button.closest(".card");
+    button.disabled = runningPanels.has(panelFor(card)) || retryingCards.has(card);
+  }
+  if (panelBusy("extra")) {
+    setStatus(extraCount, "检测中", "loading");
+  } else {
+    const extra = tally(extraRows);
+    setStatus(extraCount, `${extra.text} 已取得`, extra.state);
+  }
+}
+
+function checkRows(rows, panel, onDone = () => {}) {
+  const race = createProbeRunner(fetchAddress, hedgeMs);
+  const checks = rows.map((probe) => testProbe(probe, race, () => {
+    if (panel === "main") compareGoogle(mainRows);
+    onDone();
+  }));
+  if (panel === "main") compareGoogle(mainRows);
+  return Promise.all(checks);
+}
+
+async function runMainChecks() {
+  runningPanels.add("main");
+  updateControls();
   refresh.textContent = "检测中…";
-  resetShared();
   finished = 0;
   progress.style.setProperty("--done", 0);
   progress.dataset.state = "running";
   summary.textContent = "";
-  summaryProgress.textContent = `正在检测 · 已完成 0 / ${addressRows.length}`;
+  summaryProgress.textContent = `正在检测 · 已完成 0 / ${mainRows.length}`;
   setStatus(ipv6Count, "检测中", "loading");
-  setStatus(extraCount, "检测中", "loading");
   const started = performance.now();
   try {
-    await Promise.all(addressRows.map((probe) => testProbe(probe)));
-    compareGoogle(addressRows);
-    summaryProgress.textContent = "";
-    updateSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
-    // analytics.js waits for this so the tag does not compete with the measurements.
-    document.dispatchEvent(new Event("ip0:checks-done"));
+    await checkRows(mainRows, "main", markFinished);
+    updateMainSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
   } finally {
+    summaryProgress.textContent = "";
     progress.dataset.state = "done";
     refresh.textContent = "重新检测";
-    setRunning(false);
+    runningPanels.delete("main");
+    updateControls();
   }
+}
+
+async function runExtraChecks() {
+  runningPanels.add("extra");
+  updateControls();
+  try {
+    await checkRows(extraRows, "extra");
+  } finally {
+    runningPanels.delete("extra");
+    updateControls();
+  }
+}
+
+function runChecks() {
+  if (panelBusy("main")) return;
+  void runMainChecks();
+  if (!panelBusy("extra")) void runExtraChecks();
 }
 
 // Re-run only the rows inside one card.
 async function retryCard(card, button) {
+  const panel = panelFor(card);
+  if (runningPanels.has(panel) || retryingCards.has(card)) return;
   const rows = addressRows.filter((probe) => card.contains(probe.row));
+  retryingCards.add(card);
   button.dataset.spinning = "";
-  setRunning(running);
-  resetShared();
+  updateControls();
   const started = performance.now();
   try {
-    await Promise.all(rows.map((probe) => testProbe(probe, () => {})));
-    compareGoogle(addressRows);
-    const title = card.querySelector("h3").textContent;
-    updateSummary(`已重新检测“${title}”，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    await checkRows(rows, panel);
+    if (panel === "main") {
+      const title = card.querySelector("h3").textContent;
+      updateMainSummary(`已重新检测“${title}”，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    }
   } finally {
     delete button.dataset.spinning;
-    setRunning(running);
+    retryingCards.delete(card);
+    updateControls();
   }
 }
 
@@ -590,6 +607,9 @@ function addAddressRow(group, family, providers) {
 const addressRows = Object.entries(probes).flatMap(([group, families]) =>
   Object.entries(families).map(([family, providers]) => addAddressRow(group, family, providers)),
 );
+const mainRows = addressRows.filter((probe) => !extraGroups.includes(probe.group));
+const extraRows = addressRows.filter((probe) => extraGroups.includes(probe.group));
 
+clearLegacyGeoStorage();
 refresh.addEventListener("click", runChecks);
-void runChecks();
+runChecks();

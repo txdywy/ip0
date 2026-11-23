@@ -5,13 +5,13 @@
 // it has both. A dual-stack request is shared by both rows of a column, so an
 // answer in the "wrong" family still fills the other row.
 // request: "json" (default), "text" for plain bodies, "bytes" for binary bodies, "jsonp" for the
-// sandboxed script loader in app.js, "frame" for public/probe.html, which fetches
+// sandboxed script loader in app.js, "frame" for public/probe/, which fetches
 // IP-literal URLs that the main page's CSP cannot name.
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
 // lastResort: start only after every earlier endpoint failed, never as a hedge.
-// quota: the free tier is metered per visitor, so skip the second latency request.
+// quota: the free tier is metered per visitor, so skip the follow-up request.
 
-import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js?v=42529daf63";
+import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js?v=70a9458797";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
