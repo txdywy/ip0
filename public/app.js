@@ -402,9 +402,9 @@ function compareGoogle(probes) {
     const peers = probes.filter((probe) => probe.group !== "google" && probe.family === google.family && probe.result);
     const matches = peers.filter((peer) => contains(google.result, peer.result));
     if (matches.length) {
-      google.notes = matches.map((peer) => `与${groups[peer.group]}出口同网段（${peer.result.ip}）`);
+      google.notes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
     } else if (peers.length) {
-      google.notes = [`与${peers.map((peer) => groups[peer.group]).join("、")}出口均不同`];
+      google.notes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口均不在此网段`];
     }
     showNotes(google);
   }

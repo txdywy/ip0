@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="比较浏览器访问国内网站、海外网站和 Google 时使用的公网出口 IP。">
+  <meta name="description" content="比较国内和海外公网出口 IP，并查看 Google DNS 回显的出口网段。">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101b24">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css?v=6">
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=7"></script>
   <title>ip0 · 出口 IP 检测</title>
 </head>
 <body>
@@ -16,7 +16,7 @@
     <div class="wrap hero-content">
       <a class="wordmark" href="./" aria-label="ip0 首页">ip<span>0</span></a>
       <h1>出口 IP 检测</h1>
-      <p>分别从国内、海外和 Google 查看你的公网 IP。</p>
+      <p>查看国内、海外出口 IP 和 Google DNS 回显网段。</p>
     </div>
   </header>
 
@@ -41,8 +41,9 @@
 
       <section class="card" id="google" aria-labelledby="google-title">
         <h3 id="google-title">从 Google 测试</h3>
-        <p class="hint">访问 Google 等网站所使用的 IP</p>
+        <p class="hint">Google DNS 看到的出口网段</p>
         <div data-slot></div>
+        <p class="endpoint"><a href="https://toolbox.googleapps.com/apps/browserinfo/" target="_blank" rel="noreferrer">在 Google 查看完整 IP</a></p>
       </section>
     </div>
 
@@ -71,8 +72,8 @@
     <details class="panel notes">
       <summary>如何解读结果</summary>
       <div>
-        <p>三栏的 IP 不同，说明浏览器访问这三类目的地时走了不同出口，例如代理只接管了部分流量。IPv4 和 IPv6 各自发起请求，也可能使用不同出口。未取得结果也可能是端点暂时不可用。</p>
-        <p>“从 Google 测试”的结果由 Google 自己的服务回显：浏览器查询 <code>dns.google</code>，Google 把它看到的客户端地址以网段形式（IPv4 为 /24，IPv6 为 /56）返回，所以末段显示为 0。若该网段包含另外两栏的 IP，页面会标出与哪一栏一致。</p>
+        <p>浏览器访问不同目的地时，可能使用不同出口。IPv4 和 IPv6 分别发起请求。未取得结果也可能是端点暂时不可用。</p>
+        <p>第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。</p>
         <p>IP 旁的毫秒数是浏览器从发出请求到收到回显的耗时，包含 DNS 解析、建立连接和代理转发，可以粗略反映这条出口的响应速度。首次连接通常比重复检测慢。</p>
         <p>归属地和运营商来自免费 IP 数据库 ipwho.is，查询失败时改用 ipapi.is；国内栏直接使用探测端点自带的归属地。Google 栏按网段的首个地址查询。</p>
         <p>检测时，浏览器向列出的服务直接发出请求。ip0 不收集或保存检测结果。</p>
