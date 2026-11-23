@@ -1,11 +1,11 @@
 import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
 import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, speedOf } from "./lib.js";
 
-const timeoutMs = 4500;
+const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
-const frameLoadMs = 3000;
+const frameLoadMs = 5000;
 // Start the next endpoint when the current one has not answered by then.
-const hedgeMs = 1500;
+const hedgeMs = 2500;
 
 const refresh = document.querySelector("#refresh");
 const summary = document.querySelector("#summary");

@@ -12,14 +12,14 @@
 | 更多检测 · AWS | `checkip.amazonaws.com`，备用 `checkip.global.api.aws` | `checkip.global.api.aws` |
 | 更多检测 · Cloudflare | `1.1.1.1/cdn-cgi/trace`，备用 `1.0.0.1`，最后退到 `ipv4.cloudflare-dns.com` | `[2606:4700:4700::1111]/cdn-cgi/trace`，备用 `[2606:4700:4700::1001]`，最后退到 `ipv6.cloudflare-dns.com` |
 
-“更多检测”是第二个折叠面板，AWS 和 Cloudflare 各一张卡片，卡内分 IPv4、IPv6 两行，随主检测一起运行。`checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是 AWS 的双栈端点；Cloudflare 栏直接按 IP 地址访问公共 DNS 的 trace 页面，不经过域名解析和按域名分流的规则。CSP 的来源语法无法写 IPv6 字面量，所以这四个地址由沙盒 iframe 中的 `public/probe/index.html` 请求（以 `/probe/` 加载，避免 Pages 对 `.html` 的 308 跳转）：它只接受允许列表里的 trace 地址，用自己的 CSP（`connect-src https:`），自行计时两次（首连和复用连接），再把结果传回主页面；失败时一并传回耗时。probe 的请求超时从 iframe 就绪后才开始计算，主页面另给 iframe 3 秒加载时间。两个 IP 都失败后，才会改用只有 A 或 AAAA 记录的 `ipv4.` / `ipv6.cloudflare-dns.com`（`lastResort`，不参与 1.5 秒并发），行内会注明改经域名访问。主页面的 CSP 只作用于 `/` 和 `/index.html`。Cloudflare 行另外显示 trace 返回的接入节点（`colo`，机场代码）和 WARP、Zero Trust 网关状态。
+“更多检测”是第二个折叠面板，AWS 和 Cloudflare 各一张卡片，卡内分 IPv4、IPv6 两行，随主检测一起运行。`checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是 AWS 的双栈端点；Cloudflare 栏直接按 IP 地址访问公共 DNS 的 trace 页面，不经过域名解析和按域名分流的规则。CSP 的来源语法无法写 IPv6 字面量，所以这四个地址由沙盒 iframe 中的 `public/probe/index.html` 请求（以 `/probe/` 加载，避免 Pages 对 `.html` 的 308 跳转）：它只接受允许列表里的 trace 地址，用自己的 CSP（`connect-src https:`），自行计时两次（首连和复用连接），再把结果传回主页面；失败时一并传回耗时。probe 的请求超时从 iframe 就绪后才开始计算，主页面另给 iframe 5 秒加载时间。两个 IP 都失败后，才会改用只有 A 或 AAAA 记录的 `ipv4.` / `ipv6.cloudflare-dns.com`（`lastResort`，不参与 2.5 秒并发），行内会注明改经域名访问。主页面的 CSP 只作用于 `/` 和 `/index.html`。Cloudflare 行另外显示 trace 返回的接入节点（`colo`，机场代码）和 WARP、Zero Trust 网关状态。
 
 端点配置在 `public/endpoints.js`，纯函数在 `public/lib.js`，页面逻辑在 `public/app.js`。
 
 ### 探测流程
 
 - 主区域六行和“更多检测”四行并行检测，每行只接受对应地址族的结果。
-- 每行先请求主端点。主端点失败时立即请求下一个；1.5 秒内没有响应时同时请求下一个，先成功的结果生效，其余请求取消。单次请求超时为 4.5 秒。
+- 每行先请求主端点。主端点失败时立即请求下一个；2.5 秒内没有响应时同时请求下一个，先成功的结果生效，其余请求取消。单次请求超时为 10 秒（归属地查询相同）。
 - `dns.google` 和 `myip.ipip.net` 同时有 A 和 AAAA 记录。这类双栈请求在同一栏的两行之间共用一次：浏览器经 IPv6 连接时，结果计入 IPv6 行，IPv4 行再去请求只有 IPv4 的端点。
 - 用到备用端点时，行内写明主端点失败或超时的原因；网络失败会附上耗时，便于区分“很快被拒绝或重置”和“一直没有响应”。
 - 每张卡片标题右侧有重试按钮，只重新检测这张卡片里的行；检测中按钮旋转，全局“重新检测”暂时禁用。Google IPv4 行改用 `8.8.8.8` 时额外注明：IP 字面量不受按域名分流的代理规则影响。
