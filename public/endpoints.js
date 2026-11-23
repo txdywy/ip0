@@ -9,8 +9,9 @@
 // IP-literal URLs that the main page's CSP cannot name.
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
 // lastResort: start only after every earlier endpoint failed, never as a hedge.
+// quota: the free tier is metered per visitor, so skip the second latency request.
 
-import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js";
+import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js?v=42529daf63";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
@@ -34,7 +35,7 @@ export const extraGroups = ["aws", "cloudflare"];
 export const probes = {
   domestic: {
     IPv4: [
-      { url: "https://uapis.cn/api/v1/network/myip", stack: "IPv4", geo: true, read: readUapis },
+      { url: "https://uapis.cn/api/v1/network/myip", stack: "IPv4", geo: true, quota: true, read: readUapis },
       ipip,
     ],
     IPv6: [

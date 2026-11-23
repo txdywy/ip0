@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  contains, countryCode, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
+  contains, countryCode, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
   speedOf,
 } from "../public/lib.js";
 
@@ -66,4 +66,13 @@ test("plain-text and Cloudflare trace readers", () => {
   const trace = "fl=1\nh=www.cloudflare.com\nip=2001:db8::1\ncolo=HKG\nloc=HK\nwarp=on\ngateway=off\n";
   assert.deepEqual(readTrace(trace), { ip: "2001:db8::1", extra: ["Cloudflare 节点 HKG", "WARP on", ""] });
   assert.equal(readTrace("").ip, undefined);
+});
+
+test("reserved ranges are named instead of looked up", () => {
+  assert.equal(reservedLabel(getAddress("100.72.1.2")), "运营商级 NAT 地址（CGNAT）");
+  assert.equal(reservedLabel(getAddress("198.18.0.7")), "基准测试网段，常见于代理软件的 fake-ip");
+  assert.equal(reservedLabel(getAddress("fda3:e722:ac3::/56")), "内网地址（ULA）");
+  assert.equal(reservedLabel(getAddress("192.168.1.0/24")), "内网地址");
+  assert.equal(reservedLabel(getAddress("45.76.10.20")), "");
+  assert.equal(reservedLabel(getAddress("2a09:bac1:7680::/56")), "");
 });

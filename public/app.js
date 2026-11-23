@@ -1,5 +1,5 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
-import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, speedOf } from "./lib.js";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=39f2550a14";
+import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=42529daf63";
 
 const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
@@ -99,8 +99,9 @@ const requesters = {
   },
   jsonp(url, signal) {
     // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
-    const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); }';
-    const callbackHash = "sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=";
+    // The error listener reports a failed script load at once instead of waiting for the timeout.
+    const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); } addEventListener("error", function (event) { if (event.target instanceof HTMLScriptElement) parent.postMessage({ type: "ip0-domestic-ipv6", failed: true }, "*"); }, true);';
+    const callbackHash = "sha256-V79b5CLenettIUM8SDpS8EBzN3ffZwOVe74jU6Rsb7Y=";
     const iframe = document.createElement("iframe");
     iframe.hidden = true;
     iframe.title = "国内 IPv6 探测";
@@ -120,7 +121,9 @@ const requesters = {
         if (event.source !== iframe.contentWindow || event.origin !== "null") return;
         if (event.data?.type !== "ip0-domestic-ipv6") return;
         cleanup();
-        resolve({ ip: event.data.ip });
+        // A TypeError lets request() report it as a network failure with its elapsed time.
+        if (event.data.failed) reject(new TypeError("script load failed"));
+        else resolve({ ip: event.data.ip });
       }
       function onAbort() {
         cleanup();
@@ -253,16 +256,43 @@ async function measureReused(provider) {
   }
 }
 
+// Lookups are kept for a day in localStorage, which saves the free databases'
+// quotas and makes repeat visits faster. Storage may be unavailable; that is fine.
+const geoTtlMs = 24 * 60 * 60 * 1000;
+const geoKey = (ip) => `ip0:geo:${ip}`;
+function readStoredGeo(ip) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(geoKey(ip)));
+    if (stored && Date.now() - stored.at < geoTtlMs && typeof stored.text === "string") return stored;
+  } catch {
+    // Ignore unreadable entries.
+  }
+  return null;
+}
+function storeGeo(ip, info) {
+  try {
+    localStorage.setItem(geoKey(ip), JSON.stringify({ ...info, at: Date.now() }));
+  } catch {
+    // Private mode or a full quota.
+  }
+}
+
 const geoCache = new Map();
 function lookupGeo(ip) {
   if (!geoCache.has(ip)) {
     geoCache.set(ip, (async () => {
+      const stored = readStoredGeo(ip);
+      if (stored) return { text: stored.text, host: stored.host, flag: stored.flag ?? "" };
       for (const provider of geoProviders) {
         try {
           const { data } = await request({ url: provider.url(ip) });
           const { code, place, network } = provider.read(data);
           const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
-          if (text) return { text, host: provider.host, flag: flagEmoji(code) };
+          if (text) {
+            const info = { text, host: provider.host, flag: flagEmoji(code) };
+            storeGeo(ip, info);
+            return info;
+          }
         } catch {
           // Try the next database.
         }
@@ -287,6 +317,14 @@ async function showGeo(probe) {
     flag.textContent = flagEmoji(countryCode(country));
     text.textContent = result.details.join(" · ");
     source.textContent = geoFromProbe;
+    return;
+  }
+  // Private and special-purpose ranges have no meaningful location to look up.
+  const reserved = reservedLabel(result);
+  if (reserved) {
+    flag.textContent = "";
+    text.textContent = reserved;
+    source.textContent = "";
     return;
   }
   geo.dataset.loading = "";
@@ -416,7 +454,7 @@ async function testProbe(probe, onDone = markFinished) {
     void showGeo(probe);
     // The probe frame times its own second request; JSONP loads a fresh iframe each
     // time, so a second request there would not reuse anything.
-    const reused = result.reused ?? (provider.request === "jsonp" ? Promise.resolve(null) : measureReused(provider));
+    const reused = result.reused ?? (provider.request === "jsonp" || provider.quota ? Promise.resolve(null) : measureReused(provider));
     void reused.then((ms) => {
       if (probe.result === result) setLatency(latency, result.latency, ms);
     });
@@ -483,6 +521,8 @@ async function runChecks() {
     compareGoogle(addressRows);
     summaryProgress.textContent = "";
     updateSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    // analytics.js waits for this so the tag does not compete with the measurements.
+    document.dispatchEvent(new Event("ip0:checks-done"));
   } finally {
     progress.dataset.state = "done";
     refresh.textContent = "重新检测";

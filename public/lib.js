@@ -54,6 +54,34 @@ export function contains(network, address) {
   return toBigInt(base, network.family) >> shift === toBigInt(address.ip, address.family) >> shift;
 }
 
+// Special-purpose ranges worth naming instead of looking up in an IP database.
+const reservedRanges = [
+  ["10.0.0.0/8", "内网地址"],
+  ["172.16.0.0/12", "内网地址"],
+  ["192.168.0.0/16", "内网地址"],
+  ["100.64.0.0/10", "运营商级 NAT 地址（CGNAT）"],
+  ["127.0.0.0/8", "本机回环地址"],
+  ["169.254.0.0/16", "链路本地地址"],
+  ["198.18.0.0/15", "基准测试网段，常见于代理软件的 fake-ip"],
+  ["0.0.0.0/8", "保留地址"],
+  ["240.0.0.0/4", "保留地址"],
+  ["fc00::/7", "内网地址（ULA）"],
+  ["fe80::/10", "链路本地地址"],
+  ["::1/128", "本机回环地址"],
+  ["64:ff9b::/96", "NAT64 转换地址"],
+  ["2001:db8::/32", "文档示例地址"],
+].map(([cidr, label]) => [getAddress(cidr), label]);
+
+// Returns a label for private or special-purpose addresses and networks, or "".
+export function reservedLabel(address) {
+  if (!address) return "";
+  const base = getAddress(address.ip.split("/")[0]);
+  for (const [range, label] of reservedRanges) {
+    if (range.family === base.family && contains(range, base)) return label;
+  }
+  return "";
+}
+
 export function cleanParts(parts) {
   const list = (Array.isArray(parts) ? parts : [parts])
     .filter((part) => typeof part === "string" && part.trim())
