@@ -17,8 +17,17 @@ if (location.href === "https://ip0.hackx64.eu.org/") {
     page_referrer: referrer?.origin ?? "",
   });
 
-  const tag = document.createElement("script");
-  tag.async = true;
-  tag.src = "https://www.googletagmanager.com/gtag/js?id=" + measurementId;
-  document.head.append(tag);
+  // Load the tag after the first round of checks (or 15 s at most), so its
+  // download does not compete with the latency measurements.
+  let loaded = false;
+  const load = () => {
+    if (loaded) return;
+    loaded = true;
+    const tag = document.createElement("script");
+    tag.async = true;
+    tag.src = "https://www.googletagmanager.com/gtag/js?id=" + measurementId;
+    document.head.append(tag);
+  };
+  document.addEventListener("ip0:checks-done", load, { once: true });
+  setTimeout(load, 15000);
 }

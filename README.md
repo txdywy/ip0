@@ -23,7 +23,8 @@
 - `dns.google` 和 `myip.ipip.net` 同时有 A 和 AAAA 记录。这类双栈请求在同一栏的两行之间共用一次：浏览器经 IPv6 连接时，结果计入 IPv6 行，IPv4 行再去请求只有 IPv4 的端点。
 - 用到备用端点时，行内写明主端点失败或超时的原因；网络失败会附上耗时，便于区分“很快被拒绝或重置”和“一直没有响应”。
 - 每张卡片标题右侧有重试按钮，只重新检测这张卡片里的行；检测中按钮旋转，全局“重新检测”暂时禁用。Google IPv4 行改用 `8.8.8.8` 时额外注明：IP 字面量不受按域名分流的代理规则影响。
-- 延迟标签显示第二次请求的耗时。第二次复用已建立的连接，接近一次网络往返；“首连”是第一次请求的耗时，包含 DNS 解析、TCP/TLS 握手和代理转发。国内 IPv6 主端点每次都新建 iframe，只显示首连耗时。
+- 国内 IPv6 主端点是 JSONP，脚本加载失败时沙盒 iframe 立即回报，不必等到超时。
+- 延迟标签显示第二次请求的耗时。第二次复用已建立的连接，接近一次网络往返；“首连”是第一次请求的耗时，包含 DNS 解析、TCP/TLS 握手和代理转发。国内 IPv6 主端点每次都新建 iframe，`uapis.cn` 的免费额度按访客计量（`quota`），这两处只显示首连耗时。
 
 ### Google 网段
 
@@ -35,7 +36,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 归属地与国旗
 
-取得 IP 后，页面向免费 IP 数据库 `ipwho.is`（中文结果，无需密钥）查询归属地和运营商，失败时改用 `api.ipapi.is`，同一 IP 只查一次。检测到的 IP 因此会发送给这两个服务。国内栏直接使用 `uapis.cn` 或 `myip.ipip.net` 自带的归属地。Google 栏按网段首地址查询。
+内网、CGNAT（100.64.0.0/10）、代理 fake-ip 常用的 198.18.0.0/15、ULA 等特殊地址直接标注类型，不查询数据库。其余 IP 取得后，页面向免费 IP 数据库 `ipwho.is`（中文结果，无需密钥）查询归属地和运营商，失败时改用 `api.ipapi.is`，同一 IP 只查一次，结果在 localStorage 中保留一天。检测到的 IP 因此会发送给这两个服务。国内栏直接使用 `uapis.cn` 或 `myip.ipip.net` 自带的归属地。Google 栏按网段首地址查询。
 
 归属地前显示国旗：国家代码取自 ipwho.is，或用浏览器的 `Intl.DisplayNames` 由国家名反查。国旗用站内托管的 Twemoji 国旗字体（`public/fonts/`，来自 country-flag-emoji-polyfill，图形依 CC-BY 4.0 授权，© Twitter），Windows 上也能显示。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
 
@@ -43,7 +44,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 统计
 
-正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载；引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 也已在 CSP 中放行（脚本 `static.cloudflareinsights.com`，上报 `cloudflareinsights.com` 和本站的 `/cdn-cgi/rum`，后者通过 `connect-src 'self'` 放行），它不使用 Cookie。
+正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载，并等第一轮检测完成（最多 15 秒）后才下载，避免影响测速；引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 也已在 CSP 中放行（脚本 `static.cloudflareinsights.com`，上报 `cloudflareinsights.com` 和本站的 `/cdn-cgi/rum`，后者通过 `connect-src 'self'` 放行），它不使用 Cookie。
 
 ## 本地运行
 
@@ -60,7 +61,19 @@ python3 -m http.server 8787 --bind 127.0.0.1 --directory public
 3. 首次部署通过后，在 Pages 项目的 Custom domains 中添加 `ip0.hackx64.eu.org`。
 4. 打开正式域名，检查每张卡片的请求是否从浏览器直接发出，确认国内端点允许正式来源跨域读取。
 
-更换探测域名时，同步更新 `public/_headers` 的 CSP。修改沙盒回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。`app.js`、`lib.js`、`endpoints.js` 和 `style.css` 以 `no-cache` 提供，发布后浏览器会重新校验，无需修改引用的版本号。
+更换探测域名时，同步更新 `public/_headers` 的 CSP。
+
+### 发布与缓存
+
+修改 `public/` 下的文件后运行：
+
+```sh
+node scripts/stamp.js
+```
+
+脚本按内容哈希给 `index.html`、`app.js`、`endpoints.js` 中的资源引用加上 `?v=<哈希>`（`lib.js` → `endpoints.js` → `app.js` → `index.html` 依次计算，哈希覆盖下游引用），`node --test` 会在引用过期时失败。HTML 以 `max-age=0, must-revalidate` 提供，新部署后浏览器拿到新 HTML，就会按新的版本号下载脚本和样式，不受自定义域名所在 Cloudflare 站点的 Browser Cache TTL 影响。`index.html` 用 `modulepreload` 让三个脚本模块并行下载。
+
+也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`，部署时自动加版本号。修改沙盒回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。`app.js`、`lib.js`、`endpoints.js` 和 `style.css` 以 `no-cache` 提供；即使漏跑 `stamp.js`，浏览器也会重新校验。全站另加 `Cross-Origin-Opener-Policy` 和 `Permissions-Policy`。
 
 ## 测试
 
@@ -68,7 +81,7 @@ python3 -m http.server 8787 --bind 127.0.0.1 --directory public
 node --test
 ```
 
-测试覆盖地址解析、网段判断、接口响应解析和国家名映射，并检查 CSP 是否放行了所有端点、是否残留不再使用的域名，以及 JSONP 回调哈希是否与代码一致。GitHub Actions 在每次推送和拉取请求时运行同一命令。
+测试覆盖地址解析、网段判断、接口响应解析和国家名映射，检查资源引用的版本号是否最新、CSP 是否放行了所有端点、是否残留不再使用的域名，以及 JSONP 回调哈希是否与代码一致。GitHub Actions 在每次推送和拉取请求时运行同一命令。
 
 ## 分流验收
 
