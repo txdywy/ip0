@@ -20,7 +20,7 @@
 
 ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点无法调用，所以没有采用。第三方接口的跨域策略和服务区域可能变化。
 
-正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在 `https://ip0.hackx64.eu.org` 加载，检测结果不进入 Analytics 事件。页面地址会去掉查询参数和片段，引荐来源只保留来源网站。
+正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载；引荐地址带有查询参数时也会跳过统计。检测结果不进入 Analytics 事件。
 
 ## 本地运行
 

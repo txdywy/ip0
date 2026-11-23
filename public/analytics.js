@@ -1,4 +1,7 @@
-if (location.origin === "https://ip0.hackx64.eu.org") {
+const referrer = document.referrer ? new URL(document.referrer) : null;
+
+// The Google tag can read the browser URL directly, so skip URLs with user-supplied parameters.
+if (location.href === "https://ip0.hackx64.eu.org/" && !referrer?.search) {
   const measurementId = "G-5NS52YJZNP";
   const dataLayer = window.dataLayer = window.dataLayer || [];
 
@@ -10,8 +13,7 @@ if (location.origin === "https://ip0.hackx64.eu.org") {
   gtag("config", measurementId, {
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
-    page_location: location.origin + location.pathname,
-    page_referrer: document.referrer ? new URL(document.referrer).origin : "",
+    page_referrer: referrer?.origin ?? "",
   });
 
   const tag = document.createElement("script");
