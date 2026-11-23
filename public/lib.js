@@ -126,6 +126,23 @@ export const readGoogleWire = (bytes) => {
   return { ip: text.match(/edns0-client-subnet ([\da-f:.]+\/\d+)/i)?.[1] };
 };
 
+// Cloudflare /cdn-cgi/trace returns key=value lines, e.g. "ip=…", "colo=HKG", "warp=off".
+export function readTrace(text) {
+  const fields = Object.fromEntries(
+    String(text ?? "").split("\n").map((line) => line.trim().split("=")).filter(([key, value]) => key && value !== undefined),
+  );
+  return {
+    ip: fields.ip,
+    extra: [
+      fields.colo ? `Cloudflare 节点 ${fields.colo}` : "",
+      fields.warp && fields.warp !== "off" ? `WARP ${fields.warp}` : "",
+      fields.gateway && fields.gateway !== "off" ? `Zero Trust 网关 ${fields.gateway}` : "",
+    ],
+  };
+}
+
+export const readText = (text) => ({ ip: String(text ?? "").trim() });
+
 export function readIpwho({ success, message, country, country_code, region, city, connection = {} } = {}) {
   if (success === false) throw new Error(message || "查询失败");
   return {

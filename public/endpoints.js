@@ -4,11 +4,11 @@
 // stack: "IPv4" or "IPv6" when the host only has A or AAAA records, "dual" when
 // it has both. A dual-stack request is shared by both rows of a column, so an
 // answer in the "wrong" family still fills the other row.
-// request: "json" (default), "bytes" for binary bodies, "jsonp" for the
+// request: "json" (default), "text" for plain bodies, "bytes" for binary bodies, "jsonp" for the
 // sandboxed script loader in app.js.
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
 
-import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readUapis } from "./lib.js";
+import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
@@ -17,11 +17,18 @@ export const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29t
 const ipip = { url: "https://myip.ipip.net/json", stack: "dual", geo: true, read: readIpip };
 const dnsGoogle = { url: `https://dns.google${googleEcho}`, stack: "dual", read: readGoogle };
 
+const cloudflareWww = { url: "https://www.cloudflare.com/cdn-cgi/trace", stack: "dual", request: "text", read: readTrace };
+
 export const groups = {
   domestic: "国内",
   overseas: "海外",
   google: "Google",
+  aws: "AWS",
+  cloudflare: "Cloudflare",
 };
+
+// Columns shown in the folded "更多检测" panel, one card per column with both families.
+export const extraGroups = ["aws", "cloudflare"];
 
 export const probes = {
   domestic: {
@@ -60,6 +67,24 @@ export const probes = {
         request: "bytes",
         read: readGoogleWire,
       },
+    ],
+  },
+  aws: {
+    IPv4: [
+      { url: "https://checkip.amazonaws.com/", stack: "IPv4", request: "text", read: readText },
+      { url: "https://checkip.global.api.aws/", stack: "dual", request: "text", read: readText },
+    ],
+    // AWS's dual-stack checkip; it answers in whichever family the browser picks.
+    IPv6: [{ url: "https://checkip.global.api.aws/", stack: "dual", request: "text", read: readText }],
+  },
+  cloudflare: {
+    IPv4: [
+      { url: "https://ipv4.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv4", request: "text", read: readTrace },
+      cloudflareWww,
+    ],
+    IPv6: [
+      { url: "https://ipv6.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv6", request: "text", read: readTrace },
+      cloudflareWww,
     ],
   },
 };
