@@ -1,7 +1,8 @@
 const referrer = document.referrer ? new URL(document.referrer) : null;
 
 // The Google tag can read the browser URL directly, so skip URLs with user-supplied parameters.
-if (location.href === "https://ip0.hackx64.eu.org/" && !referrer?.search) {
+// The referrer is reduced to its origin below, so its query string never reaches Analytics.
+if (location.href === "https://ip0.hackx64.eu.org/") {
   const measurementId = "G-5NS52YJZNP";
   const dataLayer = window.dataLayer = window.dataLayer || [];
 

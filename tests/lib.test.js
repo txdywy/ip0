@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  contains, countryCode, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, speedOf,
+} from "../public/lib.js";
+
+test("getAddress parses addresses and networks", () => {
+  assert.deepEqual(getAddress("203.0.113.7"), { ip: "203.0.113.7", family: "IPv4" });
+  assert.deepEqual(getAddress(" 2001:DB8::1 "), { ip: "2001:db8::1", family: "IPv6" });
+  assert.deepEqual(getAddress("203.0.113.0/24"), { ip: "203.0.113.0/24", family: "IPv4", prefix: 24 });
+  assert.equal(getAddress("2001:db8::/56").prefix, 56);
+  for (const bad of ["256.1.1.1", "01.2.3.4", "1.2.3.0/33", "1.2.3.0/24/1", "::ffff:1.2.3.4", "abc", "", null]) {
+    assert.equal(getAddress(bad), null, String(bad));
+  }
+});
+
+test("contains checks subnet membership", () => {
+  const v4 = getAddress("45.76.10.0/24");
+  assert.ok(contains(v4, getAddress("45.76.10.20")));
+  assert.ok(!contains(v4, getAddress("45.76.11.20")));
+  const v6 = getAddress("2001:db8:12:3400::/56");
+  assert.ok(contains(v6, getAddress("2001:db8:12:34ff::1")));
+  assert.ok(!contains(v6, getAddress("2001:db8:12:3500::1")));
+  assert.ok(!contains(v4, getAddress("2001:db8::1")));
+  assert.ok(!contains(getAddress("45.76.10.20"), getAddress("45.76.10.20")));
+});
+
+test("Google readers extract the client subnet", () => {
+  const json = { Answer: [{ data: "172.217.1.1" }, { data: "\"edns0-client-subnet 1.2.3.0/24\"" }] };
+  assert.equal(readGoogle(json).ip, "1.2.3.0/24");
+  assert.equal(readGoogle({}).ip, undefined);
+  const wire = new TextEncoder().encode("\u0000&edns0-client-subnet 2001:db8:1::/56\u0000");
+  assert.equal(readGoogleWire(wire).ip, "2001:db8:1::/56");
+});
+
+test("country names map to flags", () => {
+  const cases = {
+    China: "CN", 中国: "CN", "United States": "US", 美国: "US", Germany: "DE", "Hong Kong": "HK",
+    香港: "HK", "Timor-Leste": "TL", Singapore: "SG", 新加坡: "SG", Nowhere: "",
+  };
+  for (const [name, code] of Object.entries(cases)) assert.equal(countryCode(name), code, name);
+  assert.equal(flagEmoji("cn"), "🇨🇳");
+  assert.equal(flagEmoji("C"), "");
+});
+
+test("geo readers normalise both databases", () => {
+  const who = readIpwho({ success: true, country: "美国", country_code: "US", region: "新泽西州", city: "皮斯卡特维", connection: { asn: 20473, org: "Vultr" } });
+  assert.deepEqual(who, { code: "US", place: ["美国", "新泽西州", "皮斯卡特维"], network: ["Vultr", "AS20473"] });
+  assert.throws(() => readIpwho({ success: false, message: "limit" }), /limit/);
+  const api = readIpapi({ country: "China", region: "Shanghai", city: "Shanghai", company: { name: "China Telecom" }, asn: "AS4812 China Telecom (Group)" });
+  assert.deepEqual(api, { code: "CN", place: ["China", "Shanghai", "Shanghai"], network: ["China Telecom", "AS4812"] });
+  assert.equal(readIpapi({ asn: "AS1 Example" }).network[0], "Example");
+  assert.equal(formatPlace(["中国", "上海市", "上海", ""]), "中国 上海市");
+});
+
+test("latency grades depend on connection reuse", () => {
+  assert.equal(speedOf(100), "fast");
+  assert.equal(speedOf(300), "medium");
+  assert.equal(speedOf(300, false), "fast");
+  assert.equal(speedOf(2000, false), "slow");
+});
