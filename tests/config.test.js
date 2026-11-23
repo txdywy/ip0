@@ -31,7 +31,7 @@ test("CSP does not keep hosts that are no longer used", () => {
     ...providers.map((provider) => new URL(provider.url).origin),
     ...geoProviders.map((provider) => new URL(provider.url("192.0.2.1")).origin),
   ]);
-  const analytics = /google-analytics\.com|googletagmanager\.com|\*\.google\.com/;
+  const analytics = /google-analytics\.com|googletagmanager\.com|\*\.google\.com|cloudflareinsights\.com/;
   for (const source of directive("connect-src")) {
     if (analytics.test(source)) continue;
     assert.ok(used.has(source), `connect-src keeps unused ${source}`);
