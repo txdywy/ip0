@@ -3,16 +3,16 @@
   X-Content-Type-Options: nosniff
 
 /
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/ https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src data: https://www.googletagmanager.com https://*.google-analytics.com; connect-src 'self' https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is https://checkip.amazonaws.com https://checkip.global.api.aws https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://cloudflareinsights.com; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/ https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src data: https://www.googletagmanager.com https://*.google-analytics.com; connect-src 'self' https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is https://checkip.amazonaws.com https://checkip.global.api.aws https://ipv4.cloudflare-dns.com https://ipv6.cloudflare-dns.com https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://cloudflareinsights.com; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
 /index.html
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/ https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src data: https://www.googletagmanager.com https://*.google-analytics.com; connect-src 'self' https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is https://checkip.amazonaws.com https://checkip.global.api.aws https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://cloudflareinsights.com; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/ https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src data: https://www.googletagmanager.com https://*.google-analytics.com; connect-src 'self' https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is https://checkip.amazonaws.com https://checkip.global.api.aws https://ipv4.cloudflare-dns.com https://ipv6.cloudflare-dns.com https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://cloudflareinsights.com; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
-/probe
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-nL6X1I08G8Ck8DyTQgrEY4tUjxmRl16pSCfy2Ft8Sx0='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+/probe/
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-Kr4/d0aAgiK5ezY2vnWpjOHbsLo0sryz7iLxulOLr9E='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 
-/probe.html
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-nL6X1I08G8Ck8DyTQgrEY4tUjxmRl16pSCfy2Ft8Sx0='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+/probe/index.html
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-Kr4/d0aAgiK5ezY2vnWpjOHbsLo0sryz7iLxulOLr9E='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 
 /app.js
   Cache-Control: no-cache

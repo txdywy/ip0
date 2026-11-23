@@ -84,6 +84,15 @@ h3 { font-size: 1rem; }
 .primary:disabled { opacity: .65; }
 .results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; }
 .card { position: relative; overflow: hidden; padding: 1.15rem; min-width: 0; border: 1px solid var(--line); border-radius: .8rem; background: var(--card); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.retry { display: inline-grid; place-items: center; flex-shrink: 0; width: 1.85rem; height: 1.85rem; margin: -.3rem -.35rem -.3rem 0; padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--muted); transition: color .15s, background-color .15s, border-color .15s, opacity .15s; }
+.retry svg { width: 1rem; height: 1rem; transition: transform .35s ease; }
+.retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }
+.retry:hover:not(:disabled) svg { transform: rotate(-60deg); }
+.retry:active:not(:disabled) svg { transform: rotate(-120deg); }
+.retry:disabled { opacity: .4; }
+.retry[data-spinning] { opacity: 1; color: var(--accent); }
+.retry[data-spinning] svg { animation: spin .8s linear infinite; }
 .hint { margin: .3rem 0 0; color: var(--muted); font-size: .875rem; }
 .address { padding-top: .9rem; margin-top: .9rem; border-top: 1px solid var(--line); }
 .family { color: var(--muted); font: 700 .8125rem / 1.4 var(--mono); }

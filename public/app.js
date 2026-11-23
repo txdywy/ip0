@@ -2,6 +2,8 @@ import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
 import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, speedOf } from "./lib.js";
 
 const timeoutMs = 4500;
+// Extra time a probe frame may take to load before its own fetch timer starts.
+const frameLoadMs = 3000;
 // Start the next endpoint when the current one has not answered by then.
 const hedgeMs = 1500;
 
@@ -41,19 +43,20 @@ const requesters = {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   },
-  // IP-literal trace pages run in public/probe.html, whose own CSP can name IPv6 literals.
+  // IP-literal trace pages run in public/probe/, whose own CSP can name IPv6 literals.
   frame(url, signal) {
     const iframe = document.createElement("iframe");
     iframe.hidden = true;
     iframe.title = "Cloudflare 探测";
     iframe.sandbox = "allow-scripts";
     iframe.referrerPolicy = "no-referrer";
-    iframe.src = "./probe.html";
+    iframe.src = "./probe/";
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表" };
+    const describe = ({ error, ms }) => `${errors[error] ?? error}${Number.isFinite(ms) ? `（${(ms / 1000).toFixed(1)} s）` : ""}`;
     let settleReused;
     const reused = new Promise((resolve) => (settleReused = resolve));
-    const lingering = setTimeout(() => cleanup(), timeoutMs * 2);
+    const lingering = setTimeout(() => cleanup(), timeoutMs * 2 + frameLoadMs);
 
     function cleanup() {
       clearTimeout(lingering);
@@ -74,7 +77,7 @@ const requesters = {
       if (data?.type !== "ip0-probe-result" || data.id !== id) return;
       if (data.error) {
         cleanup();
-        rejectFirst(new Error(errors[data.error] ?? data.error));
+        rejectFirst(new Error(describe(data)));
       } else if (data.phase === "first") {
         resolveFirst({ timed: true, data: data.body, ms: data.ms, reused });
       } else if (data.phase === "reused") {
@@ -137,7 +140,8 @@ async function request(provider, signal) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal?.addEventListener("abort", cancel, { once: true });
-  const timeout = setTimeout(cancel, timeoutMs);
+  // A probe frame times its own fetch, so give it room to load first.
+  const timeout = setTimeout(cancel, provider.request === "frame" ? timeoutMs + frameLoadMs : timeoutMs);
   const started = performance.now();
   try {
     const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
@@ -147,7 +151,8 @@ async function request(provider, signal) {
   } catch (error) {
     if (signal?.aborted) throw new Error("已取消");
     if (controller.signal.aborted) throw new Error("请求超时");
-    if (error instanceof TypeError) throw new Error("网络或跨域请求失败");
+    // Elapsed time tells a quick refusal or reset apart from a connection that hangs.
+    if (error instanceof TypeError) throw new Error(`网络或跨域请求失败（${((performance.now() - started) / 1000).toFixed(1)} s）`);
     if (error instanceof SyntaxError) throw new Error("回显格式异常");
     throw error;
   } finally {
@@ -166,6 +171,7 @@ async function fetchAddress(provider, signal) {
 
 // Dual-stack answers are shared by both rows of a column within one run.
 let shared = new Map();
+const resetShared = () => (shared = new Map());
 function fetchShared(provider) {
   if (!shared.has(provider.url)) shared.set(provider.url, fetchAddress(provider));
   return shared.get(provider.url);
@@ -190,7 +196,8 @@ async function attempt(provider, family, signal) {
 }
 
 // Try endpoints in order. A failure starts the next one at once; a slow endpoint
-// gets company after hedgeMs. The first success wins and cancels the rest.
+// gets company after hedgeMs, except endpoints marked lastResort, which only start
+// once everything before them has failed. The first success wins and cancels the rest.
 function race(probe, onAttempt) {
   const { providers, family } = probe;
   const controller = new AbortController();
@@ -207,9 +214,11 @@ function race(probe, onAttempt) {
       controller.abort();
       resolve({ ...outcome, failures });
     };
-    const launch = () => {
+    const launch = (hedged = false) => {
       clearTimeout(hedge);
       if (settled) return;
+      // A last-resort endpoint waits until every earlier attempt has failed.
+      if (providers[next]?.lastResort && (hedged || pending > 0)) return;
       if (next >= providers.length) {
         if (pending === 0) finish({});
         return;
@@ -229,7 +238,7 @@ function race(probe, onAttempt) {
           launch();
         },
       );
-      hedge = setTimeout(launch, hedgeMs);
+      hedge = setTimeout(() => launch(true), hedgeMs);
     };
     launch();
   });
@@ -338,10 +347,11 @@ function fallbackNotes(outcome, providers) {
   if (notes.length) notes.push(`已改用 ${hostOf(outcome.provider)}`);
   // Only worth saying when a domain-based primary fell back to an IP literal.
   if (outcome.provider.literal && !providers[0].literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
+  if (!outcome.provider.literal && providers[0].literal) notes.push("IP 直连失败，改经域名访问，可能命中不同的分流规则");
   return notes;
 }
 
-async function testProbe(probe) {
+async function testProbe(probe, onDone = markFinished) {
   const { row, group, providers } = probe;
   const card = row.closest(".card");
   const status = row.querySelector("[data-status]");
@@ -414,7 +424,7 @@ async function testProbe(probe) {
   } finally {
     clearInterval(ticker);
     if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
-    markFinished();
+    onDone();
   }
 }
 
@@ -432,10 +442,34 @@ function compareGoogle(probes) {
   }
 }
 
+function tally(rows) {
+  const received = rows.filter((probe) => probe.result).length;
+  return { text: `${received} / ${rows.length}`, state: received ? "success" : "error" };
+}
+
+// Refresh the summary line and the folded panels' counters from the current rows.
+function updateSummary(prefix) {
+  const main = addressRows.filter((probe) => !extraGroups.includes(probe.group));
+  const ipv4 = tally(main.filter((probe) => probe.family === "IPv4"));
+  const ipv6 = tally(main.filter((probe) => probe.family === "IPv6"));
+  const extra = tally(addressRows.filter((probe) => extraGroups.includes(probe.group)));
+  summary.textContent = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text} · 更多检测已取得 ${extra.text}`;
+  setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
+  setStatus(extraCount, `${extra.text} 已取得`, extra.state);
+}
+
+let running = false;
+const retryButtons = [];
+function setRunning(value) {
+  running = value;
+  refresh.disabled = value || retryButtons.some((button) => button.dataset.spinning !== undefined);
+  for (const button of retryButtons) button.disabled = value || button.dataset.spinning !== undefined;
+}
+
 async function runChecks() {
-  refresh.disabled = true;
+  setRunning(true);
   refresh.textContent = "检测中…";
-  shared = new Map();
+  resetShared();
   finished = 0;
   progress.style.setProperty("--done", 0);
   progress.dataset.state = "running";
@@ -445,26 +479,52 @@ async function runChecks() {
   setStatus(extraCount, "检测中", "loading");
   const started = performance.now();
   try {
-    await Promise.all(addressRows.map(testProbe));
+    await Promise.all(addressRows.map((probe) => testProbe(probe)));
     compareGoogle(addressRows);
-    const tally = (rows) => {
-      const received = rows.filter((probe) => probe.result).length;
-      return { text: `${received} / ${rows.length}`, state: received ? "success" : "error" };
-    };
-    const main = addressRows.filter((probe) => !extraGroups.includes(probe.group));
-    const ipv4 = tally(main.filter((probe) => probe.family === "IPv4"));
-    const ipv6 = tally(main.filter((probe) => probe.family === "IPv6"));
-    const extra = tally(addressRows.filter((probe) => extraGroups.includes(probe.group)));
-    const total = ((performance.now() - started) / 1000).toFixed(1);
     summaryProgress.textContent = "";
-    summary.textContent = `检测完成，用时 ${total} s · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text} · 更多检测已取得 ${extra.text}`;
-    setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
-    setStatus(extraCount, `${extra.text} 已取得`, extra.state);
+    updateSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
   } finally {
     progress.dataset.state = "done";
-    refresh.disabled = false;
     refresh.textContent = "重新检测";
+    setRunning(false);
   }
+}
+
+// Re-run only the rows inside one card.
+async function retryCard(card, button) {
+  const rows = addressRows.filter((probe) => card.contains(probe.row));
+  button.dataset.spinning = "";
+  setRunning(running);
+  resetShared();
+  const started = performance.now();
+  try {
+    await Promise.all(rows.map((probe) => testProbe(probe, () => {})));
+    compareGoogle(addressRows);
+    const title = card.querySelector("h3").textContent;
+    updateSummary(`已重新检测“${title}”，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+  } finally {
+    delete button.dataset.spinning;
+    setRunning(running);
+  }
+}
+
+const retryIcon = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.6 2.4v3.1h-3.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function addRetryButton(card) {
+  if (card.querySelector(".retry")) return;
+  const heading = card.querySelector("h3");
+  const head = document.createElement("div");
+  head.className = "card-head";
+  heading.replaceWith(head);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "retry";
+  button.title = "重新检测此项";
+  button.setAttribute("aria-label", `重新检测${heading.textContent}${card.closest("#ipv6-panel") ? " IPv6" : ""}`);
+  button.innerHTML = retryIcon;
+  button.addEventListener("click", () => retryCard(card, button));
+  head.append(heading, button);
+  retryButtons.push(button);
 }
 
 function addAddressRow(group, family, providers) {
@@ -483,6 +543,7 @@ function addAddressRow(group, family, providers) {
     }
   });
   card.querySelector("[data-slot]").append(row);
+  addRetryButton(card);
   return { row, group, family, providers };
 }
 

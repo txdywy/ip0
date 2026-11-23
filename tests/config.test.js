@@ -8,7 +8,7 @@ const read = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url
 const headers = read("_headers");
 const policyFor = (path) => headers.match(new RegExp(`^${path.replace(/[.]/g, "\\.")}\n  Content-Security-Policy: (.+)$`, "m"))[1];
 const csp = policyFor("/");
-const probePage = read("probe.html");
+const probePage = read("probe/index.html");
 const probeAllowed = new RegExp(probePage.match(/const allowed = \/(.+)\/;/)[1]);
 const directive = (name) => csp.match(new RegExp(`(?:^|; )${name} ([^;]+)`))[1].split(" ");
 const providers = Object.values(probes).flatMap((families) => Object.values(families).flat());
@@ -19,7 +19,7 @@ test("CSP allows every probe and lookup host", () => {
   for (const provider of providers) {
     const url = new URL(provider.url);
     if (provider.request === "frame") {
-      assert.ok(probeAllowed.test(provider.url), `probe.html does not allow ${provider.url}`);
+      assert.ok(probeAllowed.test(provider.url), `probe/index.html does not allow ${provider.url}`);
     } else if (provider.request === "jsonp") {
       assert.ok(script.includes(`${url.origin}${url.pathname}`), `script-src misses ${url.href}`);
     } else {
@@ -47,11 +47,11 @@ test("CSP does not keep hosts that are no longer used", () => {
 
 test("HTML pages carry the expected policies", () => {
   assert.equal(policyFor("/index.html"), csp, "/ and /index.html policies differ");
-  assert.equal(policyFor("/probe.html"), policyFor("/probe"), "/probe and /probe.html policies differ");
-  assert.ok(directive("frame-src").includes("'self'"), "main page cannot embed probe.html");
+  assert.equal(policyFor("/probe/index.html"), policyFor("/probe/"), "/probe/ and /probe/index.html policies differ");
+  assert.ok(directive("frame-src").includes("'self'"), "main page cannot embed the probe frame");
   const script = probePage.match(/<script>([\s\S]*?)<\/script>/)[1];
   const hash = `sha256-${createHash("sha256").update(script).digest("base64")}`;
-  assert.ok(policyFor("/probe").includes(`script-src '${hash}'`), "probe.html script hash is stale");
+  assert.ok(policyFor("/probe/").includes(`script-src '${hash}'`), "probe/index.html script hash is stale");
 });
 
 test("JSONP callback hash matches the sandbox script", () => {
@@ -60,6 +60,15 @@ test("JSONP callback hash matches the sandbox script", () => {
   const hash = `sha256-${createHash("sha256").update(callback).digest("base64")}`;
   assert.ok(app.includes(`const callbackHash = "${hash}"`), "app.js callbackHash is stale");
   assert.ok(directive("script-src").includes(`'${hash}'`), "_headers script-src hash is stale");
+});
+
+test("last-resort endpoints come after every hedged endpoint", () => {
+  for (const families of Object.values(probes)) {
+    for (const list of Object.values(families)) {
+      const first = list.findIndex((provider) => provider.lastResort);
+      if (first >= 0) assert.ok(list.slice(first).every((provider) => provider.lastResort), "lastResort must be at the end");
+    }
+  }
 });
 
 test("every row lists endpoints that can answer in its family", () => {
