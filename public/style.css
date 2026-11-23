@@ -1,3 +1,11 @@
+/* Twemoji flag glyphs (CC-BY 4.0) so flags render on Windows, which has no flag emoji. */
+@font-face {
+  font-family: "Twemoji Country Flags";
+  src: url("./fonts/TwemojiCountryFlags.woff2") format("woff2");
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E007F;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --ink: #172731;
@@ -50,10 +58,12 @@ h3 { font-size: 1rem; }
 .latency[data-speed="slow"] { background: #fcece8; color: #822f24; }
 .card[data-busy]::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: linear-gradient(90deg, transparent, #0a8f79, #62d6bb, transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: sweep 1.1s ease-in-out infinite; }
 .address[data-state="loading"] .ip { position: relative; height: 1.25em; max-width: 13em; border-radius: .35rem; background: linear-gradient(90deg, #edf2f3 25%, #dbe6e8 50%, #edf2f3 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
-.address[data-state="success"] .ip { animation: reveal .35s ease-out; }
+.address[data-fresh] .ip { animation: reveal .35s ease-out; }
 .geo { margin: .6rem 0 0; color: var(--ink); line-height: 1.55; font-size: .875rem; overflow-wrap: anywhere; }
 .geo[data-loading] span:first-child { color: var(--muted); }
 .geo[data-loading] span:first-child::after { content: "…"; display: inline-block; animation: blink 1s steps(2) infinite; }
+.flag { margin-right: .35rem; font-family: "Twemoji Country Flags", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.2rem; line-height: 1; vertical-align: -.12em; }
+.flag:empty { display: none; }
 .geo-source { margin-left: .2rem; padding: .05rem .35rem; border: 1px solid var(--line); border-radius: .25rem; color: var(--muted); font: .75rem / 1.4 var(--mono); }
 .geo-source:empty { display: none; }
 .progress { height: 4px; margin-top: .9rem; border-radius: 2px; background: var(--line); overflow: hidden; }

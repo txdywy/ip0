@@ -12,7 +12,7 @@
 
 六路探测并行发出，每行只接受匹配的地址族，页面显示实际响应的域名和响应耗时（毫秒）。检测过程中每行显示实时计时和当前尝试的备用端点，页面顶部进度条显示已完成的路数。
 
-取得 IP 后，页面向免费 IP 数据库 `ipwho.is`（中文结果，无需密钥）查询归属地和运营商，失败时改用 `api.ipapi.is`，同一 IP 只查一次。国内栏直接使用 `uapis.cn` 或 `myip.ipip.net` 自带的归属地。Google 栏按网段首地址查询。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
+取得 IP 后，页面向免费 IP 数据库 `ipwho.is`（中文结果，无需密钥）查询归属地和运营商，失败时改用 `api.ipapi.is`，同一 IP 只查一次。国内栏直接使用 `uapis.cn` 或 `myip.ipip.net` 自带的归属地。Google 栏按网段首地址查询。归属地前显示国旗：国家代码取自 ipwho.is，或用浏览器的 `Intl.DisplayNames` 由国家名反查。国旗用站内托管的 Twemoji 国旗字体（`public/fonts/`，来自 country-flag-emoji-polyfill，图形依 CC-BY 4.0 授权，© Twitter），Windows 上也能显示。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
 
 “从 Google 测试”查询 `o-o.myaddr.l.google.com` 的 TXT 记录。Google 权威 DNS 回显它从 Google Public DNS 收到的 EDNS 客户端前缀，页面按实际前缀长度显示（常见为 IPv4 /24 和 IPv6 /56）。另外两栏的 IP 落在该网段时，页面会标出它们。IPv4 备用端点使用 IP 字面量，可能命中不同的分流规则。IPv6 行使用只有 AAAA 记录的 `dns64.dns.google`。
 
