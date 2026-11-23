@@ -9,6 +9,24 @@ const readIpinfo = ({ ip, city, region, country, org }) => ({
 });
 const readIp = ({ ip }) => ({ ip });
 
+// Google's authoritative DNS echoes the EDNS client subnet it received from
+// Google Public DNS, i.e. the address Google saw for this browser, truncated.
+const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
+const readGoogle = ({ Answer }) => {
+  const prefix = "edns0-client-subnet ";
+  const record = Array.isArray(Answer)
+    ? Answer.map(({ data }) => (typeof data === "string" ? data.replace(/"/g, "").trim() : ""))
+        .find((data) => data.startsWith(prefix))
+    : undefined;
+  return { ip: record?.slice(prefix.length), details: ["Google 回显网段"] };
+};
+
+const groups = {
+  domestic: "国内",
+  overseas: "海外",
+  google: "Google",
+};
+
 const probes = {
   domestic: {
     IPv4: [
@@ -29,23 +47,31 @@ const probes = {
   },
   overseas: {
     IPv4: [
+      { url: "https://ipinfo.io/json", read: readIpinfo },
       { url: "https://api.ipify.org/?format=json", read: readIp },
       { url: "https://api-ipv4.ip.sb/jsonip", read: readIp },
     ],
     IPv6: [
+      { url: "https://v6.ipinfo.io/json", read: readIpinfo },
       { url: "https://api6.ipify.org/?format=json", read: readIp },
       { url: "https://api-ipv6.ip.sb/jsonip", read: readIp },
     ],
   },
-  proxy: {
-    IPv4: [{ url: "https://ipinfo.io/json", read: readIpinfo }],
-    IPv6: [{ url: "https://v6.ipinfo.io/json", read: readIpinfo }],
+  google: {
+    // dns.google is dual-stack; the IP literals pin IPv4 when the browser prefers IPv6.
+    IPv4: [
+      { url: `https://dns.google${googleEcho}`, read: readGoogle },
+      { url: `https://8.8.8.8${googleEcho}`, read: readGoogle },
+      { url: `https://8.8.4.4${googleEcho}`, read: readGoogle },
+    ],
+    IPv6: [{ url: `https://dns.google${googleEcho}`, read: readGoogle }],
   },
 };
 
 const timeoutMs = 4500;
 const refresh = document.querySelector("#refresh");
 const summary = document.querySelector("#summary");
+const ipv6Count = document.querySelector("#ipv6-count");
 const rowTemplate = document.querySelector("#address-row");
 
 function setStatus(element, text, state = "") {
@@ -53,24 +79,56 @@ function setStatus(element, text, state = "") {
   element.dataset.state = state;
 }
 
-function getAddress(value) {
-  if (typeof value !== "string") return null;
-  const ip = value.trim();
-  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
-    const octets = ip.split(".");
+function parseIp(value) {
+  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)) {
+    const octets = value.split(".");
     if (octets.every((octet) => Number(octet) <= 255 && String(Number(octet)) === octet)) {
-      return { ip, family: "IPv4" };
+      return { ip: value, family: "IPv4" };
     }
   }
-  if (ip.includes(":") && /^[\da-f:.]+$/i.test(ip)) {
+  if (value.includes(":") && /^[\da-f:.]+$/i.test(value)) {
     try {
-      const canonical = new URL(`https://[${ip}]/`).hostname.slice(1, -1);
+      const canonical = new URL(`https://[${value}]/`).hostname.slice(1, -1);
       if (!canonical.startsWith("::ffff:")) return { ip: canonical, family: "IPv6" };
     } catch {
       return null;
     }
   }
   return null;
+}
+
+// Accepts a single address or a CIDR network such as 203.0.113.0/24.
+function getAddress(value) {
+  if (typeof value !== "string") return null;
+  const [host, length, extra] = value.trim().split("/");
+  if (extra !== undefined) return null;
+  const address = parseIp(host);
+  if (!address || length === undefined) return address;
+  const prefix = Number(length);
+  const max = address.family === "IPv4" ? 32 : 128;
+  if (!/^\d{1,3}$/.test(length) || prefix > max) return null;
+  return { ...address, ip: `${address.ip}/${prefix}`, prefix };
+}
+
+function toBigInt(ip, family) {
+  if (family === "IPv4") {
+    return ip.split(".").reduce((sum, octet) => (sum << 8n) + BigInt(octet), 0n);
+  }
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::")
+    ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
+    : left;
+  return groups.reduce((sum, group) => (sum << 16n) + BigInt(`0x${group || 0}`), 0n);
+}
+
+function contains(network, address) {
+  if (network.family !== address.family || address.prefix !== undefined) return false;
+  const bits = BigInt(network.family === "IPv4" ? 32 : 128);
+  const shift = bits - BigInt(network.prefix);
+  const base = network.ip.split("/")[0];
+  return toBigInt(base, network.family) >> shift === toBigInt(address.ip, address.family) >> shift;
 }
 
 async function requestJson(url, signal) {
@@ -129,9 +187,9 @@ async function fetchAddress(provider, family) {
     const address = getAddress(ip);
     if (!address) throw new Error("无有效 IP");
     if (address.family !== family) throw new Error(`返回 ${address.family}`);
-    const metadata = Array.isArray(details)
-      ? details.filter((part) => typeof part === "string" && part.trim()).map((part) => part.trim())
-      : [];
+    const metadata = (Array.isArray(details) ? details : [details])
+      .filter((part) => typeof part === "string" && part.trim())
+      .map((part) => part.trim());
     return { ...address, details: [...new Set(metadata)] };
   } catch (error) {
     if (controller.signal.aborted) throw new Error("请求超时");
@@ -143,12 +201,22 @@ async function fetchAddress(provider, family) {
   }
 }
 
-async function testProbe({ row, family, providers }) {
+function showDetails(probe) {
+  const details = probe.row.querySelector("[data-details]");
+  const parts = [...(probe.result?.details ?? []), ...(probe.notes ?? [])];
+  details.textContent = parts.join(" · ");
+  details.hidden = parts.length === 0;
+}
+
+async function testProbe(probe) {
+  const { row, family, providers } = probe;
   const status = row.querySelector("[data-status]");
   const source = row.querySelector("[data-source]");
   const readout = row.querySelector("[data-ip]");
   const details = row.querySelector("[data-details]");
   const copy = row.querySelector("[data-copy]");
+  probe.result = null;
+  probe.notes = [];
   setStatus(status, "检测中");
   readout.textContent = "—";
   details.textContent = "等待端点回显";
@@ -163,11 +231,11 @@ async function testProbe({ row, family, providers }) {
     source.textContent = host;
 
     try {
-      const { ip, details: metadata } = await fetchAddress(provider, family);
-      readout.textContent = ip;
-      details.textContent = metadata.join(" · ");
-      details.hidden = metadata.length === 0;
-      setStatus(status, failures.length ? "备用端点成功" : "已取得 IP", "success");
+      probe.result = await fetchAddress(provider, family);
+      readout.textContent = probe.result.ip;
+      showDetails(probe);
+      const kind = probe.result.prefix === undefined ? "IP" : "网段";
+      setStatus(status, failures.length ? `备用端点取得${kind}` : `已取得${kind}`, "success");
       copy.disabled = false;
       return true;
     } catch (error) {
@@ -180,49 +248,48 @@ async function testProbe({ row, family, providers }) {
   return false;
 }
 
-function testGoogle(family) {
-  const googleStatus = document.getElementById(`google-${family}`);
-  setStatus(googleStatus, "检测中");
-  return new Promise((resolve) => {
-    const image = new Image();
-    const finish = (message, state) => {
-      clearTimeout(timeout);
-      image.onload = image.onerror = null;
-      image.removeAttribute("src");
-      setStatus(googleStatus, message, state);
-      resolve();
-    };
-    const timeout = setTimeout(() => finish("请求超时", "error"), timeoutMs);
-    image.onload = () => finish("资源加载成功", "success");
-    image.onerror = () => finish("加载失败", "error");
-    image.referrerPolicy = "no-referrer";
-    image.src = `https://${family}.google.com/images/branding/googlelogo/1x/googlelogo_color_272x92dp.png?ip0=${Date.now()}`;
-  });
+// Google only reveals a subnet, so say which full address from the other columns it covers.
+function compareGoogle(probes) {
+  for (const google of probes.filter((probe) => probe.group === "google" && probe.result)) {
+    const peers = probes.filter((probe) => probe.group !== "google" && probe.family === google.family && probe.result);
+    const matches = peers.filter((peer) => contains(google.result, peer.result));
+    if (matches.length) {
+      google.notes = matches.map((peer) => `与${groups[peer.group]}出口同网段（${peer.result.ip}）`);
+    } else if (peers.length) {
+      google.notes = [`与${peers.map((peer) => groups[peer.group]).join("、")}出口均不同`];
+    }
+    showDetails(google);
+  }
 }
 
 async function runChecks() {
   refresh.disabled = true;
   refresh.textContent = "检测中…";
   summary.textContent = "浏览器正在分别访问各探测端点…";
+  setStatus(ipv6Count, "检测中");
   try {
-    const [results] = await Promise.all([
-      Promise.all(addressRows.map(testProbe)),
-      testGoogle("ipv4"),
-      testGoogle("ipv6"),
-    ]);
-    const received = results.filter(Boolean).length;
-    summary.textContent = `${received} / ${addressRows.length} 个 IP 探测已取得结果`;
+    const results = await Promise.all(addressRows.map(testProbe));
+    compareGoogle(addressRows);
+    const count = (family) => {
+      const rows = addressRows.filter((probe) => probe.family === family);
+      return `${rows.filter((probe) => probe.result).length} / ${rows.length}`;
+    };
+    summary.textContent = `IPv4 已取得 ${count("IPv4")}，IPv6 已取得 ${count("IPv6")}（展开下方查看）`;
+    const ipv6Received = addressRows.some((probe) => probe.family === "IPv6" && probe.result);
+    setStatus(ipv6Count, `${count("IPv6")} 已取得`, ipv6Received ? "success" : "error");
+    return results;
   } finally {
     refresh.disabled = false;
     refresh.textContent = "重新检测";
   }
 }
 
-function addAddressRow(card, family, providers) {
+function addAddressRow(group, family, providers) {
+  const card = document.getElementById(family === "IPv4" ? group : `${group}-v6`);
   const row = rowTemplate.content.firstElementChild.cloneNode(true);
   row.querySelector("[data-family]").textContent = family;
   const button = row.querySelector("[data-copy]");
-  button.setAttribute("aria-label", `复制${card.querySelector("h3").textContent} ${family}`);
+  button.setAttribute("aria-label", `复制${groups[group]} ${family}`);
   const readout = row.querySelector("[data-ip]");
   button.addEventListener("click", async () => {
     try {
@@ -232,14 +299,13 @@ function addAddressRow(card, family, providers) {
       button.textContent = "请手动复制";
     }
   });
-  card.querySelector("[data-addresses]").append(row);
-  return { row, family, providers };
+  card.querySelector("[data-slot]").append(row);
+  return { row, group, family, providers };
 }
 
-const addressRows = Object.entries(probes).flatMap(([id, families]) => {
-  const card = document.getElementById(id);
-  return Object.entries(families).map(([family, providers]) => addAddressRow(card, family, providers));
-});
+const addressRows = Object.entries(probes).flatMap(([group, families]) =>
+  Object.entries(families).map(([family, providers]) => addAddressRow(group, family, providers)),
+);
 
 refresh.addEventListener("click", runChecks);
 void runChecks();

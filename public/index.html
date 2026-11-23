@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="比较浏览器访问不同目的地时使用的公网出口 IP。">
+  <meta name="description" content="比较浏览器访问国内网站、海外网站和 Google 时使用的公网出口 IP。">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101b24">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js?v=3"></script>
+  <link rel="stylesheet" href="./style.css?v=4">
+  <script type="module" src="./app.js?v=4"></script>
   <title>ip0 · 出口 IP 检测</title>
 </head>
 <body>
@@ -16,62 +16,79 @@
     <div class="wrap hero-content">
       <a class="wordmark" href="./" aria-label="ip0 首页">ip<span>0</span></a>
       <h1>出口 IP 检测</h1>
-      <p>比较浏览器访问不同目的地时使用的公网 IP。</p>
+      <p>分别从国内、海外和 Google 查看你的公网 IP。</p>
     </div>
   </header>
 
   <main class="wrap">
     <div class="toolbar">
-      <h2>探测结果</h2>
+      <h2>IPv4 出口</h2>
       <button type="button" id="refresh" class="primary">重新检测</button>
     </div>
 
     <div class="results">
       <section class="card" id="domestic" aria-labelledby="domestic-title">
-        <h3 id="domestic-title">国内出口</h3>
-        <div data-addresses></div>
+        <h3 id="domestic-title">从国内测试</h3>
+        <p class="hint">访问国内网站所使用的 IP</p>
+        <div data-slot></div>
       </section>
 
       <section class="card" id="overseas" aria-labelledby="overseas-title">
-        <h3 id="overseas-title">普通海外出口</h3>
-        <div data-addresses></div>
+        <h3 id="overseas-title">从海外测试</h3>
+        <p class="hint">访问一般海外网站所使用的 IP</p>
+        <div data-slot></div>
       </section>
 
-      <section class="card" id="proxy" aria-labelledby="proxy-title">
-        <h3 id="proxy-title">代理分流参考</h3>
-        <div data-addresses></div>
-        <div class="google">
-          <h4>Google 连通性</h4>
-          <div><span>IPv4</span> <span id="google-ipv4" class="status">等待检测</span></div>
-          <div><span>IPv6</span> <span id="google-ipv6" class="status">等待检测</span></div>
-        </div>
+      <section class="card" id="google" aria-labelledby="google-title">
+        <h3 id="google-title">从 Google 测试</h3>
+        <p class="hint">访问 Google 等网站所使用的 IP</p>
+        <div data-slot></div>
       </section>
     </div>
 
     <p id="summary" role="status" class="summary">正在准备检测…</p>
     <noscript>启用 JavaScript 后即可运行出口检测。</noscript>
-    <details class="notes">
+
+    <details class="panel" id="ipv6-panel">
+      <summary><span>IPv6 出口</span><span id="ipv6-count" class="status">等待检测</span></summary>
+      <div class="results compact">
+        <section class="card" id="domestic-v6" aria-label="国内 IPv6">
+          <h3>从国内测试</h3>
+          <div data-slot></div>
+        </section>
+        <section class="card" id="overseas-v6" aria-label="海外 IPv6">
+          <h3>从海外测试</h3>
+          <div data-slot></div>
+        </section>
+        <section class="card" id="google-v6" aria-label="Google IPv6">
+          <h3>从 Google 测试</h3>
+          <div data-slot></div>
+        </section>
+      </div>
+    </details>
+
+    <details class="panel notes">
       <summary>如何解读结果</summary>
       <div>
-        <p>每行显示对应域名实际看到的公网 IP。IPv4 和 IPv6 各自发起请求，可能使用不同出口。未取得结果也可能是端点暂时不可用。</p>
-        <p>第三栏的 IP 来自 IPinfo。Google 连通性单独检查 <code>ipv4.google.com</code> 和 <code>ipv6.google.com</code> 的资源能否加载。</p>
+        <p>三栏的 IP 不同，说明浏览器访问这三类目的地时走了不同出口，例如代理只接管了部分流量。IPv4 和 IPv6 各自发起请求，也可能使用不同出口。未取得结果也可能是端点暂时不可用。</p>
+        <p>“从 Google 测试”的结果由 Google 自己的服务回显：浏览器查询 <code>dns.google</code>，Google 把它看到的客户端地址以网段形式（IPv4 为 /24，IPv6 为 /56）返回，所以末段显示为 0。若该网段包含另外两栏的 IP，页面会标出与哪一栏一致。</p>
         <p>检测时，浏览器向列出的服务直接发出请求。ip0 不收集或保存检测结果。</p>
       </div>
     </details>
   </main>
 
   <template id="address-row">
-    <div class="address" data-address>
+    <div class="address">
       <div class="address-heading">
-        <h4 data-family></h4>
+        <span class="family" data-family></span>
         <span class="status" data-status>等待检测</span>
       </div>
-      <p class="endpoint"><a data-source target="_blank" rel="noreferrer"></a></p>
       <div class="readout">
         <p class="ip" data-ip>—</p>
         <button type="button" class="copy" data-copy disabled>复制</button>
       </div>
       <p class="details" data-details hidden></p>
+      <p class="endpoint">来源 <a data-source target="_blank" rel="noreferrer"></a></p>
     </div>
   </template>
 </body>
