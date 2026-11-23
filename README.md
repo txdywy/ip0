@@ -2,14 +2,14 @@
 
 静态页面从访客浏览器直接发起探测。无需 Worker、Pages Functions、构建依赖或 API 密钥。
 
-| 界面项目 | 浏览器请求 | 结果 |
+| 界面项目 | IPv4 请求 | IPv6 请求 |
 | --- | --- | --- |
-| 国内出口 | `uapis.cn/api/v1/network/myip`，失败后试 `myip.ipip.net/json` | 实际响应的探测域名所见的公网 IP、地址族及归属地 |
-| 普通海外出口 | `api64.ipify.org/?format=json` | ipify 所见的公网 IP 和地址族 |
-| 代理分流参考 | `ipinfo.io/json` | IPinfo 所见的公网 IP、地址族及归属地 |
-| Google 连通性 | `www.google.com` 上的 PNG 资源 | 指定资源能否加载 |
+| 国内出口 | `uapis.cn/api/v1/network/myip` | `ipv6.testipv6.cn/ip/` |
+| 普通海外出口 | `api.ipify.org/?format=json` | `api6.ipify.org/?format=json` |
+| 代理分流参考 | `ipinfo.io/json` | `v6.ipinfo.io/json` |
+| Google 连通性 | `ipv4.google.com` 的 PNG 资源 | `ipv6.google.com` 的 PNG 资源 |
 
-第三栏的 IP 取自 IPinfo，Google 资源加载状态单独显示。如何处理这两个域名取决于访客的代理配置。大陆栏切换到备用端点时也会显示实际域名，便于核对规则。第三方接口的 CORS、访问策略和服务区域可能变化。
+六路 IP 探测并行发出，每行只接受匹配的地址族。国内两路均可回退到 `myip.ipip.net/json`，并显示实际响应的域名。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。第三栏的 IP 取自 IPinfo，Google 两路资源加载状态单独显示。第三方接口的跨域策略和服务区域可能变化。
 
 ## 本地运行
 
@@ -26,7 +26,7 @@ python3 -m http.server 8787 --bind 127.0.0.1 --directory public
 3. 首次部署通过后，在 Pages 项目的 Custom domains 中添加 `ip0.hackx64.eu.org`。
 4. 打开正式域名，检查每张卡片的请求是否从浏览器直接发出，确认国内端点允许正式来源跨域读取。
 
-端点配置在 `public/app.js`。更换域名时，同步更新 `public/_headers` 的 CSP 和页面初始链接。
+端点配置在 `public/app.js`。更换探测域名时，同步更新 `public/_headers` 的 CSP。修改沙盒回调源码时，同步更新两处 CSP 中的回调哈希。
 
 ## 分流验收
 

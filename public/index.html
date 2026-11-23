@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101b24">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
   <title>ip0 · 出口 IP 检测</title>
 </head>
 <body>
@@ -28,45 +28,22 @@
 
     <div class="results">
       <section class="card" id="domestic" aria-labelledby="domestic-title">
-        <div class="card-heading">
-          <h3 id="domestic-title">国内出口</h3>
-          <span class="status" data-status>等待检测</span>
-        </div>
-        <p class="endpoint"><a data-source href="https://uapis.cn/api/v1/network/myip" target="_blank" rel="noreferrer">uapis.cn</a></p>
-        <div class="readout">
-          <p class="ip" data-ip>—</p>
-          <button type="button" class="copy" data-copy disabled aria-label="复制国内出口 IP">复制</button>
-        </div>
-        <p class="details" data-details>大陆探测端点看到的地址</p>
+        <h3 id="domestic-title">国内出口</h3>
+        <div data-addresses></div>
       </section>
 
       <section class="card" id="overseas" aria-labelledby="overseas-title">
-        <div class="card-heading">
-          <h3 id="overseas-title">普通海外出口</h3>
-          <span class="status" data-status>等待检测</span>
-        </div>
-        <p class="endpoint"><a data-source href="https://api64.ipify.org/?format=json" target="_blank" rel="noreferrer">api64.ipify.org</a></p>
-        <div class="readout">
-          <p class="ip" data-ip>—</p>
-          <button type="button" class="copy" data-copy disabled aria-label="复制普通海外出口 IP">复制</button>
-        </div>
-        <p class="details" data-details>海外探测端点看到的地址</p>
+        <h3 id="overseas-title">普通海外出口</h3>
+        <div data-addresses></div>
       </section>
 
       <section class="card" id="proxy" aria-labelledby="proxy-title">
-        <div class="card-heading">
-          <h3 id="proxy-title">代理分流参考</h3>
-          <span class="status" data-status>等待检测</span>
-        </div>
-        <p class="endpoint"><a data-source href="https://ipinfo.io/json" target="_blank" rel="noreferrer">ipinfo.io</a></p>
-        <div class="readout">
-          <p class="ip" data-ip>—</p>
-          <button type="button" class="copy" data-copy disabled aria-label="复制代理分流参考 IP">复制</button>
-        </div>
-        <p class="details" data-details>IPinfo 看到的地址</p>
+        <h3 id="proxy-title">代理分流参考</h3>
+        <div data-addresses></div>
         <div class="google">
-          <span>Google 连通性</span>
-          <span id="google-status" class="status">等待检测</span>
+          <h4>Google 连通性</h4>
+          <div><span>IPv4</span> <span id="google-ipv4" class="status">等待检测</span></div>
+          <div><span>IPv6</span> <span id="google-ipv6" class="status">等待检测</span></div>
         </div>
       </section>
     </div>
@@ -76,11 +53,26 @@
     <details class="notes">
       <summary>如何解读结果</summary>
       <div>
-        <p>每栏显示对应域名实际看到的公网 IP。分流取决于你的代理规则，多个目的地显示相同 IP 也属于正常结果。IPv4 和 IPv6 可能使用不同出口。</p>
-        <p>第三栏的 IP 来自 IPinfo。Google 连通性单独检查 <code>www.google.com</code> 的资源能否加载。</p>
+        <p>每行显示对应域名实际看到的公网 IP。IPv4 和 IPv6 各自发起请求，可能使用不同出口。未取得结果也可能是端点暂时不可用。</p>
+        <p>第三栏的 IP 来自 IPinfo。Google 连通性单独检查 <code>ipv4.google.com</code> 和 <code>ipv6.google.com</code> 的资源能否加载。</p>
         <p>检测时，浏览器向列出的服务直接发出请求。ip0 不收集或保存检测结果。</p>
       </div>
     </details>
   </main>
+
+  <template id="address-row">
+    <div class="address" data-address>
+      <div class="address-heading">
+        <h4 data-family></h4>
+        <span class="status" data-status>等待检测</span>
+      </div>
+      <p class="endpoint"><a data-source target="_blank" rel="noreferrer"></a></p>
+      <div class="readout">
+        <p class="ip" data-ip>—</p>
+        <button type="button" class="copy" data-copy disabled>复制</button>
+      </div>
+      <p class="details" data-details hidden></p>
+    </div>
+  </template>
 </body>
 </html>
