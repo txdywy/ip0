@@ -8,6 +8,7 @@
 // sandboxed script loader in app.js, "frame" for public/probe.html, which fetches
 // IP-literal URLs that the main page's CSP cannot name.
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
+// lastResort: start only after every earlier endpoint failed, never as a hedge.
 
 import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js";
 
@@ -82,10 +83,12 @@ export const probes = {
     IPv4: [
       { url: "https://1.1.1.1/cdn-cgi/trace", stack: "IPv4", literal: true, request: "frame", read: readTrace },
       { url: "https://1.0.0.1/cdn-cgi/trace", stack: "IPv4", literal: true, request: "frame", read: readTrace },
+      { url: "https://ipv4.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv4", lastResort: true, request: "text", read: readTrace },
     ],
     IPv6: [
       { url: "https://[2606:4700:4700::1111]/cdn-cgi/trace", stack: "IPv6", literal: true, request: "frame", read: readTrace },
       { url: "https://[2606:4700:4700::1001]/cdn-cgi/trace", stack: "IPv6", literal: true, request: "frame", read: readTrace },
+      { url: "https://ipv6.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv6", lastResort: true, request: "text", read: readTrace },
     ],
   },
 };

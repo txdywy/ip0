@@ -17,7 +17,9 @@ async function timed(url, timeout) {
     if (!response.ok) throw new Error("HTTP " + response.status);
     return { body: await response.text(), ms: Math.round(performance.now() - started) };
   } catch (error) {
-    throw new Error(controller.signal.aborted ? "timeout" : error instanceof TypeError ? "network" : error.message);
+    const failure = new Error(controller.signal.aborted ? "timeout" : error instanceof TypeError ? "network" : error.message);
+    failure.ms = Math.round(performance.now() - started);
+    throw failure;
   } finally {
     clearTimeout(timer);
   }
@@ -31,7 +33,7 @@ addEventListener("message", async (event) => {
   try {
     first = await timed(url, timeout);
   } catch (error) {
-    return reply({ error: error.message });
+    return reply({ error: error.message, ms: error.ms });
   }
   reply({ phase: "first", body: first.body, ms: first.ms });
   let reusedMs = null;
