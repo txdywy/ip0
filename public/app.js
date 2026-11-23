@@ -1,5 +1,5 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=bf6115d3af";
-import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=70a9458797";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=a14d080eb0";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=587ded7f21";
 import { createProbeRunner } from "./probe-runner.js?v=199d9d99fb";
 
 const timeoutMs = 10000;
@@ -15,6 +15,9 @@ const progress = document.querySelector("#progress");
 const ipv6Count = document.querySelector("#ipv6-count");
 const extraCount = document.querySelector("#extra-count");
 const rowTemplate = document.querySelector("#address-row");
+const verdictList = document.querySelector("#verdict-lines");
+const glance = document.querySelector("#glance");
+const copyAll = document.querySelector("#copy-all");
 
 function setStatus(element, text, state = "") {
   element.textContent = text;
@@ -107,6 +110,51 @@ async function requestFrame(url, signal) {
   }
 }
 
+// STUN normally answers within a second; a blocked UDP path would otherwise hold
+// the row until ICE gathering gives up.
+const stunTimeoutMs = 5000;
+
+// Gather server-reflexive candidates: the public address a STUN server saw over UDP.
+// Returns as soon as an address of the wanted family arrives.
+function requestStun(url, signal, family) {
+  return new Promise((resolve, reject) => {
+    let connection;
+    try {
+      connection = new RTCPeerConnection({ iceServers: [{ urls: url }] });
+    } catch {
+      reject(new Error("浏览器不支持或禁用了 WebRTC"));
+      return;
+    }
+    const addresses = new Set();
+    let done = false;
+    function finish(error) {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener("abort", onAbort);
+      connection.close();
+      if (error) reject(error);
+      else resolve([...addresses]);
+    }
+    function onAbort() {
+      finish(signal.reason);
+    }
+    connection.addEventListener("icecandidate", ({ candidate }) => {
+      if (!candidate) return finish();
+      if (candidate.type === "srflx" && candidate.address) {
+        addresses.add(candidate.address);
+        if (getAddress(candidate.address)?.family === family) finish();
+      }
+    });
+    connection.addEventListener("icegatheringstatechange", () => {
+      if (connection.iceGatheringState === "complete") finish();
+    });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    setTimeout(() => finish(), stunTimeoutMs);
+    connection.createDataChannel("ip0");
+    connection.createOffer().then((offer) => connection.setLocalDescription(offer)).catch(() => finish(new Error("WebRTC 无法建立连接")));
+  });
+}
+
 const requesters = {
   async json(url, signal) {
     const response = await fetch(url, { ...fetchOptions, signal });
@@ -162,12 +210,24 @@ const requesters = {
   },
 };
 
-const hostOf = (provider) => new URL(provider.url).hostname;
+const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
+
+// STUN URLs cannot be opened in a tab, so they are shown without a link.
+function setSource(source, provider) {
+  source.textContent = hostOf(provider);
+  if (/^https?:/.test(provider.url)) source.href = provider.url;
+  else source.removeAttribute("href");
+}
 
 // One request with its own timeout. `signal` cancels it early when another endpoint won.
 async function request(provider, signal) {
   if (signal?.aborted) throw signal.reason;
   if (provider.request === "frame") return requestFrame(provider.url, signal);
+  if (provider.request === "stun") {
+    const started = performance.now();
+    const data = await requestStun(provider.url, signal, provider.stack);
+    return { data, ms: Math.round(performance.now() - started) };
+  }
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal?.addEventListener("abort", cancel, { once: true });
@@ -207,7 +267,7 @@ async function fetchAddress(provider, signal) {
 }
 
 async function measureAgain(provider, result, signal) {
-  if (provider.request === "jsonp" || provider.quota) return { state: "skipped" };
+  if (provider.request === "jsonp" || provider.request === "stun" || provider.quota) return { state: "skipped" };
   try {
     const { data, ms } = await (result.repeat ? result.repeat(signal) : request(provider, signal));
     const next = readAddress(provider, data);
@@ -241,7 +301,7 @@ async function fetchGeo(ip) {
       const { data } = await request({ url: provider.url(ip) });
       const { code, place, network } = provider.read(data);
       const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
-      if (text) return { text, host: provider.host, flag: flagEmoji(code) };
+      if (text) return { text, host: provider.host, flag: flagEmoji(code), code: flagEmoji(code) ? code.toUpperCase() : "" };
     } catch {
       // Try the next database.
     }
@@ -282,14 +342,19 @@ async function showGeo(probe) {
     flag.textContent = "";
     text.textContent = reserved;
     source.textContent = "";
+    probe.geo = { text: reserved, flag: "", code: "" };
+    renderVerdict();
     return;
   }
   if (geoFromProbe && result.details.length) {
     // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
     const country = result.details[0].split(/\s+/)[0];
-    flag.textContent = flagEmoji(countryCode(country));
+    const code = countryCode(country);
+    flag.textContent = flagEmoji(code);
     text.textContent = result.details.join(" · ");
     source.textContent = geoFromProbe;
+    probe.geo = { text: text.textContent, flag: flag.textContent, code };
+    renderVerdict();
     return;
   }
   geo.dataset.loading = "";
@@ -302,6 +367,8 @@ async function showGeo(probe) {
   flag.textContent = info?.flag ?? "";
   text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
   source.textContent = info?.host ?? "";
+  probe.geo = info ? { text: info.text, flag: info.flag, code: info.code ?? "" } : null;
+  renderVerdict();
 }
 
 function showNotes(probe) {
@@ -367,10 +434,13 @@ async function testProbe(probe, race, onDone) {
   probe.sampling = sampling;
   activeProbes += 1;
   probe.result = null;
+  probe.geo = null;
+  probe.provider = null;
   probe.notes = [];
   probe.compareNotes = [];
   showNotes(probe);
   row.dataset.state = "loading";
+  renderVerdict();
   card.dataset.busy = "";
   readout.textContent = "";
   geo.hidden = true;
@@ -390,8 +460,7 @@ async function testProbe(probe, race, onDone) {
 
   try {
     const outcome = await race(probe, (index, provider) => {
-      source.href = provider.url;
-      source.textContent = hostOf(provider);
+      setSource(source, provider);
       label = index ? `备用 ${index}/${providers.length - 1} · ` : "";
       tick();
     });
@@ -408,14 +477,15 @@ async function testProbe(probe, race, onDone) {
       }
       probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index)?.message ?? "未响应"}）`);
       showNotes(probe);
+      renderVerdict();
       return false;
     }
 
     const { result, provider, index } = outcome;
     probe.result = result;
     probe.geoFromProbe = provider.geo ? hostOf(provider) : "";
-    source.href = provider.url;
-    source.textContent = hostOf(provider);
+    setSource(source, provider);
+    probe.provider = provider;
     row.dataset.state = "success";
     row.dataset.fresh = "";
     setTimeout(() => delete row.dataset.fresh, 400);
@@ -424,6 +494,7 @@ async function testProbe(probe, race, onDone) {
     copy.disabled = false;
     probe.notes = fallbackNotes(outcome, providers);
     showNotes(probe);
+    renderVerdict();
     setLatency(latency, result.latency);
     void showGeo(probe);
     measurement = measureAgain(provider, result, sampling.signal).then((sample) => {
@@ -565,6 +636,91 @@ async function retryCard(card, button) {
   }
 }
 
+async function copyText(button, text) {
+  const label = button.dataset.label ?? button.textContent;
+  button.dataset.label = label;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "已复制";
+  } catch {
+    button.textContent = "请手动复制";
+  }
+  clearTimeout(button.resetTimer);
+  button.resetTimer = setTimeout(() => (button.textContent = label), 1600);
+}
+
+// The IPv4 row of each column feeds the plain-language verdict and the overview chips.
+const glanceGroups = ["domestic", "overseas", "google"];
+function ipv4Row(group) {
+  return addressRows.find((probe) => probe.group === group && probe.family === "IPv4");
+}
+
+function renderVerdict() {
+  const rows = Object.fromEntries(Object.keys(groups).map((group) => {
+    const probe = ipv4Row(group);
+    return [group, probe && {
+      state: probe.row.dataset.state,
+      result: probe.result,
+      code: probe.geo?.code ?? "",
+      literal: Boolean(probe.provider?.literal),
+    }];
+  }));
+  const lines = diagnose(rows);
+  verdictList.replaceChildren(...lines.map(({ tone, text }) => {
+    const item = document.createElement("li");
+    item.dataset.tone = tone;
+    item.textContent = text;
+    return item;
+  }));
+
+  glance.replaceChildren(...glanceGroups.map((group) => {
+    const probe = ipv4Row(group);
+    const link = document.createElement("a");
+    link.className = "glance-item";
+    link.href = `#${group}`;
+    link.dataset.state = probe.row.dataset.state ?? "loading";
+    const flag = document.createElement("span");
+    flag.className = "flag";
+    flag.setAttribute("aria-hidden", "true");
+    flag.textContent = probe.geo?.flag ?? "";
+    const name = document.createElement("span");
+    name.className = "glance-name";
+    name.textContent = groups[group];
+    const ip = document.createElement("span");
+    ip.className = "glance-ip";
+    ip.textContent = probe.result?.ip ?? (probe.row.dataset.state === "error" ? "未测到" : "检测中…");
+    link.append(flag, name, ip);
+    return link;
+  }));
+}
+
+// A plain-text report of every row, for sharing when asking for help.
+function reportText() {
+  const lines = [`ip0 出口 IP 检测 · ${new Date().toLocaleString("zh-CN", { hour12: false })}`];
+  const sections = [
+    ["IPv4", mainRows.filter((probe) => probe.family === "IPv4")],
+    ["IPv6", mainRows.filter((probe) => probe.family === "IPv6")],
+    ["更多检测", extraRows],
+  ];
+  for (const [title, rows] of sections) {
+    lines.push("", `【${title}】`);
+    for (const probe of rows) {
+      const name = `${groups[probe.group]}${title === "更多检测" ? ` ${probe.family}` : ""}`;
+      if (!probe.result) {
+        lines.push(`${name}：${probe.row.dataset.state === "loading" ? "检测中" : "未测到"}`);
+        continue;
+      }
+      const geo = probe.geo ? ` ${probe.geo.flag ? probe.geo.flag + " " : ""}${probe.geo.text}` : "";
+      const latency = probe.row.querySelector("[data-latency-value]").textContent;
+      lines.push(`${name}：${probe.result.ip}${geo}（${hostOf(probe.provider)}${latency ? `，${latency}` : ""}）`);
+    }
+  }
+  const verdict = [...verdictList.children].map((item) => `· ${item.textContent}`);
+  if (verdict.length) lines.push("", "【诊断】", ...verdict);
+  lines.push("", location.origin + "/");
+  return lines.join("\n");
+}
+
 const retryIcon = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.6 2.4v3.1h-3.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function addRetryButton(card) {
@@ -592,12 +748,7 @@ function addAddressRow(group, family, providers) {
   button.setAttribute("aria-label", `复制${groups[group]} ${family}`);
   const readout = row.querySelector("[data-ip]");
   button.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(readout.textContent);
-      button.textContent = "已复制";
-    } catch {
-      button.textContent = "请手动复制";
-    }
+    await copyText(button, readout.textContent);
   });
   card.querySelector("[data-slot]").append(row);
   addRetryButton(card);
@@ -610,6 +761,8 @@ const addressRows = Object.entries(probes).flatMap(([group, families]) =>
 const mainRows = addressRows.filter((probe) => !extraGroups.includes(probe.group));
 const extraRows = addressRows.filter((probe) => extraGroups.includes(probe.group));
 
+renderVerdict();
+copyAll.addEventListener("click", () => copyText(copyAll, reportText()));
 clearLegacyGeoStorage();
 refresh.addEventListener("click", runChecks);
 runChecks();

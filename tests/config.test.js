@@ -18,7 +18,10 @@ test("CSP allows every probe and lookup host", () => {
   const script = directive("script-src");
   for (const provider of providers) {
     const url = new URL(provider.url);
-    if (provider.request === "frame") {
+    if (provider.request === "stun") {
+      // WebRTC is outside CSP connect-src; only the STUN URL shape matters.
+      assert.match(provider.url, /^stun:[a-z0-9.-]+:\d+$/, `bad STUN URL ${provider.url}`);
+    } else if (provider.request === "frame") {
       assert.ok(probeAllowed.test(provider.url), `probe/index.html does not allow ${provider.url}`);
     } else if (provider.request === "jsonp") {
       assert.ok(script.includes(`${url.origin}${url.pathname}`), `script-src misses ${url.href}`);
@@ -34,7 +37,7 @@ test("CSP allows every probe and lookup host", () => {
 
 test("CSP does not keep hosts that are no longer used", () => {
   const used = new Set([
-    ...providers.filter((provider) => provider.request !== "frame").map((provider) => new URL(provider.url).origin),
+    ...providers.filter((provider) => !["frame", "stun"].includes(provider.request)).map((provider) => new URL(provider.url).origin),
     ...geoProviders.map((provider) => new URL(provider.url("192.0.2.1")).origin),
   ]);
   const analytics = /google-analytics\.com|googletagmanager\.com|\*\.google\.com|cloudflareinsights\.com/;

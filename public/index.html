@@ -11,12 +11,12 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=38ef2c62a9">
-  <link rel="modulepreload" href="./lib.js?v=70a9458797">
-  <link rel="modulepreload" href="./endpoints.js?v=bf6115d3af">
+  <link rel="stylesheet" href="./style.css?v=eb9b989ceb">
+  <link rel="modulepreload" href="./lib.js?v=587ded7f21">
+  <link rel="modulepreload" href="./endpoints.js?v=a14d080eb0">
   <link rel="modulepreload" href="./probe-runner.js?v=199d9d99fb">
   <script defer src="./analytics.js?v=8b0b225297"></script>
-  <script type="module" src="./app.js?v=448fdb6064"></script>
+  <script type="module" src="./app.js?v=ca2dcd03ad"></script>
   <title>ip0 · 出口 IP 检测</title>
 </head>
 <body>
@@ -24,14 +24,23 @@
     <div class="wrap hero-content">
       <a class="wordmark" href="./" aria-label="ip0 首页">ip<span>0</span></a>
       <h1>出口 IP 检测</h1>
-      <p>查看国内、海外出口 IP 和 Google DNS 回显网段。</p>
+      <p>看清国内、海外、Google、AWS、Cloudflare 和 WebRTC 各走哪个出口，检查代理分流是否生效。</p>
     </div>
   </header>
 
   <main class="wrap">
+    <section class="verdict" aria-labelledby="verdict-title">
+      <h2 id="verdict-title" class="visually-hidden">分流诊断</h2>
+      <nav class="glance" id="glance" aria-label="IPv4 结果概览"></nav>
+      <ul class="verdict-lines" id="verdict-lines" aria-live="polite"></ul>
+    </section>
+
     <div class="toolbar">
       <h2>IPv4 出口</h2>
-      <button type="button" id="refresh" class="primary">重新检测</button>
+      <div class="toolbar-actions">
+        <button type="button" id="copy-all" class="secondary">复制结果</button>
+        <button type="button" id="refresh" class="primary">重新检测</button>
+      </div>
     </div>
 
     <div class="results">
@@ -79,7 +88,7 @@
 
     <details class="panel" id="extra-panel">
       <summary><span>更多检测</span><span id="extra-count" class="status">等待检测</span></summary>
-      <div class="results compact pair">
+      <div class="results compact">
         <section class="card" id="aws" aria-labelledby="aws-title">
           <h3 id="aws-title">从 AWS 测试</h3>
           <p class="hint">Amazon checkip 看到的 IP</p>
@@ -88,6 +97,11 @@
         <section class="card" id="cloudflare" aria-labelledby="cloudflare-title">
           <h3 id="cloudflare-title">从 Cloudflare 测试</h3>
           <p class="hint">按 IP 地址访问 1.1.1.1 和 2606:4700:4700::1111 的 trace</p>
+          <div data-slot></div>
+        </section>
+        <section class="card" id="webrtc" aria-labelledby="webrtc-title">
+          <h3 id="webrtc-title">从 WebRTC 测试</h3>
+          <p class="hint">WebRTC 经 UDP 向 STUN 服务器暴露的 IP</p>
           <div data-slot></div>
         </section>
       </div>
@@ -101,6 +115,8 @@
         <p>每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效。</p>
         <p>延迟标签显示浏览器从发出请求到收到回显的耗时，可能包含 DNS 解析、建立连接和代理转发。第二次回显与首次一致时显示复测耗时，否则显示首次耗时。</p>
         <p>“更多检测”里，AWS IPv6 使用双栈端点。如果本次走了 IPv4，页面会标明 IPv6 未验证。Cloudflare 优先按 IP 地址请求公共 DNS 的 trace 页面，两个 IP 都失败时才改用域名。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。结果会显示接入节点和 WARP 状态。</p>
+        <p>WebRTC 栏让浏览器经 UDP 询问 Cloudflare（备用 Google）的 STUN 服务器，看到的就是网页可能通过 WebRTC 泄露的公网 IP。HTTP 代理通常只转发网页请求，不转发 UDP；如果这里出现国内出口，而海外网站走的是代理，说明真实 IP 会经 WebRTC 泄露。拿不到结果，通常表示 UDP 被阻断或浏览器禁用了 WebRTC，不会泄露。</p>
+        <p>页面顶部的诊断根据各栏 IPv4 结果自动得出：比较国内和海外出口判断是否分流，再看 Google、AWS、Cloudflare 和 WebRTC 与哪个出口一致。“复制结果”会把全部检测结果整理成一段文字，方便发给别人排查问题。</p>
         <p>归属地和运营商来自免费 IP 数据库 ipwho.is，查询失败时改用 ipapi.is；国内栏直接使用探测端点自带的归属地。Google 栏按网段的首个地址查询。</p>
         <p>浏览器向探测服务发送请求。需要查询归属地时，检测到的 IP 会发送给 ipwho.is 或 ipapi.is。归属地缓存仅保留在当前页面的内存中，最多复用 24 小时。</p>
         <p>正式站使用 Google Analytics 和 Cloudflare Web Analytics 统计页面访问，检测出的 IP 和网段不作为统计事件发送。</p>

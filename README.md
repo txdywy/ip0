@@ -10,6 +10,7 @@
 | 从海外测试 | `api.ipify.org`，备用 `api-ipv4.ip.sb` | `api6.ipify.org`，备用 `api-ipv6.ip.sb` |
 | 从 Google 测试 | `dns.google/resolve`，备用 `8.8.8.8`、`8.8.4.4` | `dns.google/resolve`，备用 `dns64.dns.google` 的 `/resolve` 和 `/dns-query` |
 | 更多检测 · AWS | `checkip.amazonaws.com`，备用 `checkip.global.api.aws` | `checkip.global.api.aws` |
+| 更多检测 · WebRTC | STUN `stun.cloudflare.com:3478`，备用 `stun.l.google.com:19302` | 同左 |
 | 更多检测 · Cloudflare | `1.1.1.1/cdn-cgi/trace`，备用 `1.0.0.1`，最后退到 `ipv4.cloudflare-dns.com` | `[2606:4700:4700::1111]/cdn-cgi/trace`，备用 `[2606:4700:4700::1001]`，最后退到 `ipv6.cloudflare-dns.com` |
 
 “更多检测”是第二个折叠面板，AWS 和 Cloudflare 各一张卡片，卡内分 IPv4、IPv6 两行。它与主检测同时开始，各自显示完成状态。AWS 使用的 `checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是双栈端点。双栈端点回显 IPv4 时，IPv6 行标为“IPv6 未验证”。
@@ -48,6 +49,14 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载，并等待进行中的探测和复测结束。引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 也已在 CSP 中放行。
 
+### 分流诊断与 WebRTC
+
+页面顶部根据各栏 IPv4 结果自动给出诊断（`lib.js` 的 `diagnose()`）：比较国内与海外出口判断分流是否生效、是否全局代理或未用代理，再说明 Google、AWS、Cloudflare 与哪个出口一致，以及 WebRTC 是否泄露国内出口。窄屏下诊断区上方还有国内、海外、Google 三栏 IPv4 的概览，点击可跳到对应卡片。
+
+WebRTC 栏用 `RTCPeerConnection` 向 STUN 服务器收集 srflx 候选，即浏览器经 UDP 暴露的公网地址。拿到本行地址族的地址后立即结束，单个 STUN 服务器最多等 5 秒。CSP 的 `connect-src` 不约束 WebRTC。
+
+“复制结果”把全部行、归属地、耗时和诊断整理成纯文本，复制按钮约 1.6 秒后恢复原文字。
+
 ## 本地运行
 
 ```sh
@@ -76,6 +85,10 @@ node scripts/stamp.js
 脚本按依赖顺序给资源引用加上内容哈希 `?v=<哈希>`，`node --test` 会在引用过期时失败。浏览器重新验证并取得新 HTML 后，会按新的版本号下载脚本和样式。Cloudflare Pages 默认以 `max-age=0, must-revalidate` 提供 HTML。自定义域名的缓存规则可能覆盖默认值，生产域名应让浏览器遵守源站 HTML 缓存头。
 
 也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改国内 IPv6 的 JSONP 回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。JavaScript 和 CSS 以 `no-cache` 提供。
+
+## 端点巡检
+
+`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、跨域许可头和回显能否解析出 IP。只有 IPv6 的端点、IPv6 字面量和 STUN 在 CI 中跳过。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
 
 ## 测试
 

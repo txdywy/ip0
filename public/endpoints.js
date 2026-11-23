@@ -10,8 +10,10 @@
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
 // lastResort: start only after every earlier endpoint failed, never as a hedge.
 // quota: the free tier is metered per visitor, so skip the follow-up request.
+// "stun" requests gather WebRTC candidates from a STUN server over UDP; CSP
+// connect-src does not govern WebRTC, and `host` names the server for display.
 
-import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js?v=70a9458797";
+import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readStun, readText, readTrace, readUapis } from "./lib.js?v=587ded7f21";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
@@ -21,16 +23,21 @@ const ipip = { url: "https://myip.ipip.net/json", stack: "dual", geo: true, read
 const dnsGoogle = { url: `https://dns.google${googleEcho}`, stack: "dual", read: readGoogle };
 
 
+function stun(host, port, family) {
+  return { url: `stun:${host}:${port}`, host, stack: family, request: "stun", read: readStun(family) };
+}
+
 export const groups = {
   domestic: "国内",
   overseas: "海外",
   google: "Google",
   aws: "AWS",
   cloudflare: "Cloudflare",
+  webrtc: "WebRTC",
 };
 
 // Columns shown in the folded "更多检测" panel, one card per column with both families.
-export const extraGroups = ["aws", "cloudflare"];
+export const extraGroups = ["aws", "cloudflare", "webrtc"];
 
 export const probes = {
   domestic: {
@@ -91,6 +98,11 @@ export const probes = {
       { url: "https://[2606:4700:4700::1001]/cdn-cgi/trace", stack: "IPv6", literal: true, request: "frame", read: readTrace },
       { url: "https://ipv6.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv6", lastResort: true, request: "text", read: readTrace },
     ],
+  },
+  // WebRTC asks STUN servers over UDP, which an HTTP proxy may not carry.
+  webrtc: {
+    IPv4: [stun("stun.cloudflare.com", 3478, "IPv4"), stun("stun.l.google.com", 19302, "IPv4")],
+    IPv6: [stun("stun.cloudflare.com", 3478, "IPv6"), stun("stun.l.google.com", 19302, "IPv6")],
   },
 };
 
