@@ -33,7 +33,8 @@ test("CSP does not keep hosts that are no longer used", () => {
   ]);
   const analytics = /google-analytics\.com|googletagmanager\.com|\*\.google\.com|cloudflareinsights\.com/;
   for (const source of directive("connect-src")) {
-    if (analytics.test(source)) continue;
+    // 'self' carries Cloudflare Web Analytics reports to /cdn-cgi/rum on this site.
+    if (source === "'self'" || analytics.test(source)) continue;
     assert.ok(used.has(source), `connect-src keeps unused ${source}`);
   }
 });
