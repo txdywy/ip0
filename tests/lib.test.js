@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  contains, countryCode, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, speedOf,
+  contains, countryCode, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
+  speedOf,
 } from "../public/lib.js";
 
 test("getAddress parses addresses and networks", () => {
@@ -58,4 +59,11 @@ test("latency grades depend on connection reuse", () => {
   assert.equal(speedOf(300), "medium");
   assert.equal(speedOf(300, false), "fast");
   assert.equal(speedOf(2000, false), "slow");
+});
+
+test("plain-text and Cloudflare trace readers", () => {
+  assert.deepEqual(readText(" 203.0.113.7\n"), { ip: "203.0.113.7" });
+  const trace = "fl=1\nh=www.cloudflare.com\nip=2001:db8::1\ncolo=HKG\nloc=HK\nwarp=on\ngateway=off\n";
+  assert.deepEqual(readTrace(trace), { ip: "2001:db8::1", extra: ["Cloudflare 节点 HKG", "WARP on", ""] });
+  assert.equal(readTrace("").ip, undefined);
 });

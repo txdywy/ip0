@@ -1,4 +1,4 @@
-import { geoProviders, groups, probes } from "./endpoints.js";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
 import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, speedOf } from "./lib.js";
 
 const timeoutMs = 4500;
@@ -10,6 +10,7 @@ const summary = document.querySelector("#summary");
 const summaryProgress = document.querySelector("#summary-progress");
 const progress = document.querySelector("#progress");
 const ipv6Count = document.querySelector("#ipv6-count");
+const extraCount = document.querySelector("#extra-count");
 const rowTemplate = document.querySelector("#address-row");
 
 function setStatus(element, text, state = "") {
@@ -29,6 +30,11 @@ const requesters = {
     const response = await fetch(url, { ...fetchOptions, signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
+  },
+  async text(url, signal) {
+    const response = await fetch(url, { ...fetchOptions, signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
   },
   async bytes(url, signal) {
     const response = await fetch(url, { ...fetchOptions, signal });
@@ -97,10 +103,10 @@ async function request(provider, signal) {
 
 async function fetchAddress(provider, signal) {
   const { data, ms } = await request(provider, signal);
-  const { ip, details } = provider.read(data);
+  const { ip, details, extra } = provider.read(data);
   const address = getAddress(ip);
   if (!address) throw new Error("无有效 IP");
-  return { ...address, latency: ms, details: cleanParts(details) };
+  return { ...address, latency: ms, details: cleanParts(details), extra: cleanParts(extra) };
 }
 
 // Dual-stack answers are shared by both rows of a column within one run.
@@ -233,7 +239,7 @@ async function showGeo(probe) {
 
 function showNotes(probe) {
   const details = probe.row.querySelector("[data-details]");
-  const notes = [...probe.notes, ...probe.compareNotes];
+  const notes = [...(probe.result?.extra ?? []), ...probe.notes, ...probe.compareNotes];
   details.textContent = notes.join("；");
   details.hidden = notes.length === 0;
 }
@@ -361,7 +367,7 @@ async function testProbe(probe) {
 // Google only reveals a subnet, so say which full address from the other columns it covers.
 function compareGoogle(probes) {
   for (const google of probes.filter((probe) => probe.group === "google" && probe.result)) {
-    const peers = probes.filter((probe) => probe.group !== "google" && probe.family === google.family && probe.result);
+    const peers = probes.filter((probe) => ["domestic", "overseas"].includes(probe.group) && probe.family === google.family && probe.result);
     const matches = peers.filter((peer) => contains(google.result, peer.result));
     if (matches.length) {
       google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
@@ -382,19 +388,24 @@ async function runChecks() {
   summary.textContent = "";
   summaryProgress.textContent = `正在检测 · 已完成 0 / ${addressRows.length}`;
   setStatus(ipv6Count, "检测中", "loading");
+  setStatus(extraCount, "检测中", "loading");
   const started = performance.now();
   try {
     await Promise.all(addressRows.map(testProbe));
     compareGoogle(addressRows);
-    const count = (family) => {
-      const rows = addressRows.filter((probe) => probe.family === family);
-      return `${rows.filter((probe) => probe.result).length} / ${rows.length}`;
+    const tally = (rows) => {
+      const received = rows.filter((probe) => probe.result).length;
+      return { text: `${received} / ${rows.length}`, state: received ? "success" : "error" };
     };
+    const main = addressRows.filter((probe) => !extraGroups.includes(probe.group));
+    const ipv4 = tally(main.filter((probe) => probe.family === "IPv4"));
+    const ipv6 = tally(main.filter((probe) => probe.family === "IPv6"));
+    const extra = tally(addressRows.filter((probe) => extraGroups.includes(probe.group)));
     const total = ((performance.now() - started) / 1000).toFixed(1);
     summaryProgress.textContent = "";
-    summary.textContent = `检测完成，用时 ${total} s · IPv4 已取得 ${count("IPv4")} · IPv6 已取得 ${count("IPv6")}`;
-    const ipv6Received = addressRows.some((probe) => probe.family === "IPv6" && probe.result);
-    setStatus(ipv6Count, `${count("IPv6")} 已取得`, ipv6Received ? "success" : "error");
+    summary.textContent = `检测完成，用时 ${total} s · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text} · 更多检测已取得 ${extra.text}`;
+    setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
+    setStatus(extraCount, `${extra.text} 已取得`, extra.state);
   } finally {
     progress.dataset.state = "done";
     refresh.disabled = false;
@@ -403,7 +414,7 @@ async function runChecks() {
 }
 
 function addAddressRow(group, family, providers) {
-  const card = document.getElementById(family === "IPv4" ? group : `${group}-v6`);
+  const card = document.getElementById(extraGroups.includes(group) || family === "IPv4" ? group : `${group}-v6`);
   const row = rowTemplate.content.firstElementChild.cloneNode(true);
   row.querySelector("[data-family]").textContent = family;
   const button = row.querySelector("[data-copy]");

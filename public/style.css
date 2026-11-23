@@ -133,6 +133,7 @@ h3 { font-size: 1rem; }
 .panel summary::-webkit-details-marker { display: none; }
 .compact { margin-bottom: 1rem; }
 .compact .card { padding: .95rem; }
+.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .compact .ip { font-size: 1.05rem; }
 .notes div { max-width: 47rem; padding-bottom: .75rem; line-height: 1.75; }
 .notes p { margin: 0 0 .55rem; }
