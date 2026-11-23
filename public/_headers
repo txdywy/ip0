@@ -1,7 +1,7 @@
 /*
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/; style-src 'self'; img-src https://ipv4.google.com https://ipv6.google.com data:; connect-src https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://ipinfo.io https://v6.ipinfo.io; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/; style-src 'self'; img-src data:; connect-src https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://ipinfo.io https://v6.ipinfo.io https://dns.google https://8.8.8.8 https://8.8.4.4; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
 /app.js
   Cache-Control: no-cache

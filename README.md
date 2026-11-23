@@ -2,14 +2,19 @@
 
 静态页面从访客浏览器直接发起探测。无需 Worker、Pages Functions、构建依赖或 API 密钥。
 
+页面仿照 ip111.cn 的三栏结构，主区域只显示 IPv4，IPv6 结果折叠在下方，展开后查看。
+
 | 界面项目 | IPv4 请求 | IPv6 请求 |
 | --- | --- | --- |
-| 国内出口 | `uapis.cn/api/v1/network/myip` | `ipv6.testipv6.cn/ip/` |
-| 普通海外出口 | `api.ipify.org/?format=json` | `api6.ipify.org/?format=json` |
-| 代理分流参考 | `ipinfo.io/json` | `v6.ipinfo.io/json` |
-| Google 连通性 | `ipv4.google.com` 的 PNG 资源 | `ipv6.google.com` 的 PNG 资源 |
+| 从国内测试 | `uapis.cn/api/v1/network/myip`，备用 `myip.ipip.net/json` | `ipv6.testipv6.cn/ip/`，备用 `myip.ipip.net/json` |
+| 从海外测试 | `ipinfo.io/json`，备用 `api.ipify.org`、`api-ipv4.ip.sb` | `v6.ipinfo.io/json`，备用 `api6.ipify.org`、`api-ipv6.ip.sb` |
+| 从 Google 测试 | `dns.google/resolve`，备用 `8.8.8.8`、`8.8.4.4` | `dns.google/resolve` |
 
-六路 IP 探测并行发出，每行只接受匹配的地址族。国内两路均可回退到 `myip.ipip.net/json`，普通海外两路可回退到各自的 IP.SB 专用端点。页面显示实际响应的域名。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。第三栏的 IP 取自 IPinfo，Google 两路资源加载状态单独显示。第三方接口的跨域策略和服务区域可能变化。
+六路探测并行发出，每行只接受匹配的地址族，页面显示实际响应的域名。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
+
+“从 Google 测试”查询 `o-o.myaddr.l.google.com` 的 TXT 记录：Google 权威 DNS 返回它从 Google Public DNS 收到的 EDNS 客户端网段，即 Google 看到的访客地址（IPv4 截断为 /24，IPv6 截断为 /56）。该网段包含国内或海外栏的 IP 时，页面标出与哪一栏一致。`dns.google` 是双栈域名，浏览器优先走 IPv6 时，IPv4 行改用 `8.8.8.8` 和 `8.8.4.4`；这两个 IP 字面量不经过域名分流规则，命中备用端点时结果只反映 IP 规则。
+
+ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点无法调用，所以没有采用。第三方接口的跨域策略和服务区域可能变化。
 
 ## 本地运行
 
