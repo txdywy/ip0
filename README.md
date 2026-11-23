@@ -10,9 +10,9 @@
 | 从海外测试 | `api.ipify.org`，备用 `api-ipv4.ip.sb` | `api6.ipify.org`，备用 `api-ipv6.ip.sb` |
 | 从 Google 测试 | `dns.google/resolve`，备用 `8.8.8.8`、`8.8.4.4` | `dns.google/resolve`，备用 `dns64.dns.google` 的 `/resolve` 和 `/dns-query` |
 | 更多检测 · AWS | `checkip.amazonaws.com`，备用 `checkip.global.api.aws` | `checkip.global.api.aws` |
-| 更多检测 · Cloudflare | `ipv4.cloudflare-dns.com/cdn-cgi/trace`，备用 `www.cloudflare.com/cdn-cgi/trace` | `ipv6.cloudflare-dns.com/cdn-cgi/trace`，备用 `www.cloudflare.com/cdn-cgi/trace` |
+| 更多检测 · Cloudflare | `1.1.1.1/cdn-cgi/trace`，备用 `1.0.0.1` | `[2606:4700:4700::1111]/cdn-cgi/trace`，备用 `[2606:4700:4700::1001]` |
 
-“更多检测”是第二个折叠面板，AWS 和 Cloudflare 各一张卡片，卡内分 IPv4、IPv6 两行，随主检测一起运行。`checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是 AWS 的双栈端点；`ipv4.` / `ipv6.cloudflare-dns.com` 分别只有 A 或 AAAA 记录。Cloudflare 行另外显示 trace 返回的接入节点（`colo`，机场代码）和 WARP、Zero Trust 网关状态。
+“更多检测”是第二个折叠面板，AWS 和 Cloudflare 各一张卡片，卡内分 IPv4、IPv6 两行，随主检测一起运行。`checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是 AWS 的双栈端点；Cloudflare 栏直接按 IP 地址访问公共 DNS 的 trace 页面，不经过域名解析和按域名分流的规则。CSP 的来源语法无法写 IPv6 字面量，所以这四个地址由沙盒 iframe 中的 `public/probe.html` 请求：它只接受允许列表里的 trace 地址，用自己的 CSP（`connect-src https:`），自行计时两次（首连和复用连接），再把结果传回主页面。主页面的 CSP 只作用于 `/` 和 `/index.html`。Cloudflare 行另外显示 trace 返回的接入节点（`colo`，机场代码）和 WARP、Zero Trust 网关状态。
 
 端点配置在 `public/endpoints.js`，纯函数在 `public/lib.js`，页面逻辑在 `public/app.js`。
 

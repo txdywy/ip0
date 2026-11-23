@@ -5,7 +5,11 @@ import test from "node:test";
 import { geoProviders, probes } from "../public/endpoints.js";
 
 const read = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8");
-const csp = read("_headers").match(/Content-Security-Policy: (.+)/)[1];
+const headers = read("_headers");
+const policyFor = (path) => headers.match(new RegExp(`^${path.replace(/[.]/g, "\\.")}\n  Content-Security-Policy: (.+)$`, "m"))[1];
+const csp = policyFor("/");
+const probePage = read("probe.html");
+const probeAllowed = new RegExp(probePage.match(/const allowed = \/(.+)\/;/)[1]);
 const directive = (name) => csp.match(new RegExp(`(?:^|; )${name} ([^;]+)`))[1].split(" ");
 const providers = Object.values(probes).flatMap((families) => Object.values(families).flat());
 
@@ -14,7 +18,9 @@ test("CSP allows every probe and lookup host", () => {
   const script = directive("script-src");
   for (const provider of providers) {
     const url = new URL(provider.url);
-    if (provider.request === "jsonp") {
+    if (provider.request === "frame") {
+      assert.ok(probeAllowed.test(provider.url), `probe.html does not allow ${provider.url}`);
+    } else if (provider.request === "jsonp") {
       assert.ok(script.includes(`${url.origin}${url.pathname}`), `script-src misses ${url.href}`);
     } else {
       assert.ok(connect.includes(url.origin), `connect-src misses ${url.origin}`);
@@ -28,7 +34,7 @@ test("CSP allows every probe and lookup host", () => {
 
 test("CSP does not keep hosts that are no longer used", () => {
   const used = new Set([
-    ...providers.map((provider) => new URL(provider.url).origin),
+    ...providers.filter((provider) => provider.request !== "frame").map((provider) => new URL(provider.url).origin),
     ...geoProviders.map((provider) => new URL(provider.url("192.0.2.1")).origin),
   ]);
   const analytics = /google-analytics\.com|googletagmanager\.com|\*\.google\.com|cloudflareinsights\.com/;
@@ -37,6 +43,15 @@ test("CSP does not keep hosts that are no longer used", () => {
     if (source === "'self'" || analytics.test(source)) continue;
     assert.ok(used.has(source), `connect-src keeps unused ${source}`);
   }
+});
+
+test("HTML pages carry the expected policies", () => {
+  assert.equal(policyFor("/index.html"), csp, "/ and /index.html policies differ");
+  assert.equal(policyFor("/probe.html"), policyFor("/probe"), "/probe and /probe.html policies differ");
+  assert.ok(directive("frame-src").includes("'self'"), "main page cannot embed probe.html");
+  const script = probePage.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const hash = `sha256-${createHash("sha256").update(script).digest("base64")}`;
+  assert.ok(policyFor("/probe").includes(`script-src '${hash}'`), "probe.html script hash is stale");
 });
 
 test("JSONP callback hash matches the sandbox script", () => {
