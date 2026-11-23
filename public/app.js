@@ -1,85 +1,13 @@
-const ipip = {
-  url: "https://myip.ipip.net/json",
-  geo: true,
-  read: ({ data }) => ({ ip: data?.ip, details: data?.location }),
-};
-
-const readIp = ({ ip }) => ({ ip });
-
-// Google's authoritative DNS echoes the EDNS client subnet it received from
-// Google Public DNS, i.e. the address Google saw for this browser, truncated.
-const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
-const readGoogle = ({ Answer }) => {
-  const prefix = "edns0-client-subnet ";
-  const record = Array.isArray(Answer)
-    ? Answer.map(({ data }) => (typeof data === "string" ? data.replace(/"/g, "").trim() : ""))
-        .find((data) => data.startsWith(prefix))
-    : undefined;
-  return { ip: record?.slice(prefix.length) };
-};
-
-// RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
-const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29tAAAQAAE";
-const readGoogleWire = (bytes) => {
-  const text = new TextDecoder("latin1").decode(bytes);
-  return { ip: text.match(/edns0-client-subnet ([\da-f:.]+\/\d+)/i)?.[1] };
-};
-
-const groups = {
-  domestic: "国内",
-  overseas: "海外",
-  google: "Google",
-};
-
-const probes = {
-  domestic: {
-    IPv4: [
-      {
-        url: "https://uapis.cn/api/v1/network/myip",
-        geo: true,
-        read: ({ ip, region, isp }) => ({ ip, details: [region, isp] }),
-      },
-      ipip,
-    ],
-    IPv6: [
-      {
-        url: "https://ipv6.testipv6.cn/ip/",
-        read: readIp,
-        request: requestDomesticIPv6,
-      },
-      ipip,
-    ],
-  },
-  overseas: {
-    IPv4: [
-      { url: "https://ipinfo.io/json", read: readIp },
-      { url: "https://api.ipify.org/?format=json", read: readIp },
-      { url: "https://api-ipv4.ip.sb/jsonip", read: readIp },
-    ],
-    IPv6: [
-      { url: "https://v6.ipinfo.io/json", read: readIp },
-      { url: "https://api6.ipify.org/?format=json", read: readIp },
-      { url: "https://api-ipv6.ip.sb/jsonip", read: readIp },
-    ],
-  },
-  google: {
-    // dns.google is dual-stack; the IP literals pin IPv4 when the browser prefers IPv6.
-    IPv4: [
-      { url: `https://dns.google${googleEcho}`, read: readGoogle },
-      { url: `https://8.8.8.8${googleEcho}`, read: readGoogle },
-      { url: `https://8.8.4.4${googleEcho}`, read: readGoogle },
-    ],
-    // dns64.dns.google only has AAAA records, so it always measures the IPv6 path.
-    IPv6: [
-      { url: `https://dns64.dns.google${googleEcho}`, read: readGoogle },
-      { url: `https://dns64.dns.google/dns-query?dns=${googleWireQuery}`, read: readGoogleWire, request: requestBytes },
-    ],
-  },
-};
+import { geoProviders, groups, probes } from "./endpoints.js";
+import { cleanParts, contains, countryCode, flagEmoji, formatPlace, getAddress, speedOf } from "./lib.js";
 
 const timeoutMs = 4500;
+// Start the next endpoint when the current one has not answered by then.
+const hedgeMs = 1500;
+
 const refresh = document.querySelector("#refresh");
 const summary = document.querySelector("#summary");
+const summaryProgress = document.querySelector("#summary-progress");
 const progress = document.querySelector("#progress");
 const ipv6Count = document.querySelector("#ipv6-count");
 const rowTemplate = document.querySelector("#address-row");
@@ -89,232 +17,184 @@ function setStatus(element, text, state = "") {
   element.dataset.state = state;
 }
 
-function parseIp(value) {
-  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)) {
-    const octets = value.split(".");
-    if (octets.every((octet) => Number(octet) <= 255 && String(Number(octet)) === octet)) {
-      return { ip: value, family: "IPv4" };
-    }
-  }
-  if (value.includes(":") && /^[\da-f:.]+$/i.test(value)) {
-    try {
-      const canonical = new URL(`https://[${value}]/`).hostname.slice(1, -1);
-      if (!canonical.startsWith("::ffff:")) return { ip: canonical, family: "IPv6" };
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
+const fetchOptions = {
+  cache: "no-store",
+  credentials: "omit",
+  redirect: "error",
+  referrerPolicy: "no-referrer",
+};
 
-// Accepts a single address or a CIDR network such as 203.0.113.0/24.
-function getAddress(value) {
-  if (typeof value !== "string") return null;
-  const [host, length, extra] = value.trim().split("/");
-  if (extra !== undefined) return null;
-  const address = parseIp(host);
-  if (!address || length === undefined) return address;
-  const prefix = Number(length);
-  const max = address.family === "IPv4" ? 32 : 128;
-  if (!/^\d{1,3}$/.test(length) || prefix > max) return null;
-  return { ...address, ip: `${address.ip}/${prefix}`, prefix };
-}
-
-function toBigInt(ip, family) {
-  if (family === "IPv4") {
-    return ip.split(".").reduce((sum, octet) => (sum << 8n) + BigInt(octet), 0n);
-  }
-  const [head, tail = ""] = ip.split("::");
-  const left = head ? head.split(":") : [];
-  const right = tail ? tail.split(":") : [];
-  const groups = ip.includes("::")
-    ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
-    : left;
-  return groups.reduce((sum, group) => (sum << 16n) + BigInt(`0x${group || 0}`), 0n);
-}
-
-function contains(network, address) {
-  if (network.family !== address.family || address.prefix !== undefined) return false;
-  const bits = BigInt(network.family === "IPv4" ? 32 : 128);
-  const shift = bits - BigInt(network.prefix);
-  const base = network.ip.split("/")[0];
-  return toBigInt(base, network.family) >> shift === toBigInt(address.ip, address.family) >> shift;
-}
-
-async function requestJson(url, signal) {
-  const response = await fetch(url, {
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-    signal,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
-}
-
-async function requestBytes(url, signal) {
-  const response = await fetch(url, {
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-    signal,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
-}
-
-function requestDomesticIPv6(url, signal) {
-  // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
-  const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); }';
-  const callbackHash = "sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=";
-  const iframe = document.createElement("iframe");
-  iframe.hidden = true;
-  iframe.title = "国内 IPv6 探测";
-  iframe.sandbox = "allow-scripts";
-  iframe.referrerPolicy = "no-referrer";
-  iframe.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${callbackHash}' ${url}">
+const requesters = {
+  async json(url, signal) {
+    const response = await fetch(url, { ...fetchOptions, signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  },
+  async bytes(url, signal) {
+    const response = await fetch(url, { ...fetchOptions, signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+  jsonp(url, signal) {
+    // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
+    const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); }';
+    const callbackHash = "sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=";
+    const iframe = document.createElement("iframe");
+    iframe.hidden = true;
+    iframe.title = "国内 IPv6 探测";
+    iframe.sandbox = "allow-scripts";
+    iframe.referrerPolicy = "no-referrer";
+    iframe.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${callbackHash}' ${url}">
     <script>${callback}</script>
     <script src="${url}?callback=receiveProbe&amp;_=${Date.now()}"></script>`;
 
-  return new Promise((resolve, reject) => {
-    function cleanup() {
-      window.removeEventListener("message", onMessage);
-      signal.removeEventListener("abort", onAbort);
-      iframe.remove();
-    }
-    function onMessage(event) {
-      if (event.source !== iframe.contentWindow || event.origin !== "null") return;
-      if (event.data?.type !== "ip0-domestic-ipv6") return;
-      cleanup();
-      resolve({ ip: event.data.ip });
-    }
-    function onAbort() {
-      cleanup();
-      reject(signal.reason);
-    }
-    window.addEventListener("message", onMessage);
-    signal.addEventListener("abort", onAbort, { once: true });
-    document.body.append(iframe);
-  });
-}
+    return new Promise((resolve, reject) => {
+      function cleanup() {
+        window.removeEventListener("message", onMessage);
+        signal.removeEventListener("abort", onAbort);
+        iframe.remove();
+      }
+      function onMessage(event) {
+        if (event.source !== iframe.contentWindow || event.origin !== "null") return;
+        if (event.data?.type !== "ip0-domestic-ipv6") return;
+        cleanup();
+        resolve({ ip: event.data.ip });
+      }
+      function onAbort() {
+        cleanup();
+        reject(signal.reason);
+      }
+      window.addEventListener("message", onMessage);
+      signal.addEventListener("abort", onAbort, { once: true });
+      document.body.append(iframe);
+    });
+  },
+};
 
-async function fetchAddress(provider, family) {
+const hostOf = (provider) => new URL(provider.url).hostname;
+
+// One request with its own timeout. `signal` cancels it early when another endpoint won.
+async function request(provider, signal) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, timeoutMs);
   const started = performance.now();
   try {
-    const request = provider.request ?? requestJson;
-    const { ip, details = [] } = provider.read(await request(provider.url, controller.signal));
-    const latency = Math.round(performance.now() - started);
-    const address = getAddress(ip);
-    if (!address) throw new Error("无有效 IP");
-    if (address.family !== family) throw new Error(`连接走了 ${address.family}，未走 ${family}`);
-    return { ...address, latency, details: cleanParts(details) };
+    const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
+    return { data, ms: Math.round(performance.now() - started) };
   } catch (error) {
+    if (signal?.aborted) throw new Error("已取消");
     if (controller.signal.aborted) throw new Error("请求超时");
     if (error instanceof TypeError) throw new Error("网络或跨域请求失败");
     if (error instanceof SyntaxError) throw new Error("回显格式异常");
     throw error;
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
-function cleanParts(parts) {
-  const list = (Array.isArray(parts) ? parts : [parts])
-    .filter((part) => typeof part === "string" && part.trim())
-    .map((part) => part.trim());
-  return [...new Set(list)];
+async function fetchAddress(provider, signal) {
+  const { data, ms } = await request(provider, signal);
+  const { ip, details } = provider.read(data);
+  const address = getAddress(ip);
+  if (!address) throw new Error("无有效 IP");
+  return { ...address, latency: ms, details: cleanParts(details) };
 }
 
-// Free, keyless, CORS-enabled IP databases. Results are cached per address.
-const geoProviders = [
-  {
-    host: "ipwho.is",
-    url: (ip) => `https://ipwho.is/${encodeURIComponent(ip)}?lang=zh-CN&fields=success,message,country,country_code,region,city,connection`,
-    read: ({ success, message, country, country_code, region, city, connection = {} }) => {
-      if (success === false) throw new Error(message || "查询失败");
-      return {
-        code: country_code,
-        place: [country, region, city],
-        network: [connection.org || connection.isp, connection.asn ? `AS${connection.asn}` : ""],
-      };
-    },
-  },
-  {
-    host: "ipapi.is",
-    url: (ip) => `https://api.ipapi.is/?q=${encodeURIComponent(ip)}`,
-    read: ({ error, country, region, city, company, asn }) => {
-      if (error) throw new Error(error);
-      const [number, ...name] = typeof asn === "string" ? asn.split(" ") : [];
-      return {
-        code: countryCode(country),
-        place: [country, region, city],
-        network: [company?.name ?? company ?? name.join(" "), number],
-      };
-    },
-  },
-];
-const geoCache = new Map();
+// Dual-stack answers are shared by both rows of a column within one run.
+let shared = new Map();
+function fetchShared(provider) {
+  if (!shared.has(provider.url)) shared.set(provider.url, fetchAddress(provider));
+  return shared.get(provider.url);
+}
 
-// Map country names in Chinese or English (e.g. "中国", "United States") to ISO codes.
-let countryNames;
-function countryCode(name) {
-  if (typeof name !== "string" || !name.trim()) return "";
-  if (!countryNames) {
-    countryNames = new Map();
-    try {
-      const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-      // Withdrawn or non-country codes that share names with current countries.
-      const skip = new Set(["BU", "CS", "DD", "EU", "EZ", "FX", "NT", "QO", "SU", "TP", "UN", "YD", "YU", "ZR"]);
-      const displays = ["zh-CN", "en"].map((locale) => new Intl.DisplayNames([locale], { type: "region" }));
-      for (const a of letters) {
-        for (const b of letters) {
-          const code = a + b;
-          if (skip.has(code)) continue;
-          for (const display of displays) {
-            const label = display.of(code);
-            if (label && label !== code && !countryNames.has(label)) countryNames.set(label, code);
-          }
-        }
+function untilAborted(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new Error("已取消"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+async function attempt(provider, family, signal) {
+  const result = provider.stack === "dual"
+    ? await untilAborted(fetchShared(provider), signal)
+    : await fetchAddress(provider, signal);
+  if (result.family !== family) {
+    throw new Error(`连接走了 ${result.family}${provider.stack === "dual" ? `，结果计入 ${result.family} 行` : ""}`);
+  }
+  return result;
+}
+
+// Try endpoints in order. A failure starts the next one at once; a slow endpoint
+// gets company after hedgeMs. The first success wins and cancels the rest.
+function race(probe, onAttempt) {
+  const { providers, family } = probe;
+  const controller = new AbortController();
+  const failures = new Map();
+  let next = 0;
+  let pending = 0;
+  let settled = false;
+  let hedge;
+
+  return new Promise((resolve) => {
+    const finish = (outcome) => {
+      settled = true;
+      clearTimeout(hedge);
+      controller.abort();
+      resolve({ ...outcome, failures });
+    };
+    const launch = () => {
+      clearTimeout(hedge);
+      if (settled) return;
+      if (next >= providers.length) {
+        if (pending === 0) finish({});
+        return;
       }
-      countryNames.set("中国", "CN").set("美国", "US").set("香港", "HK").set("澳门", "MO").set("台湾", "TW");
-      countryNames.set("Hong Kong", "HK").set("Macau", "MO").set("Macao", "MO").set("Korea", "KR").set("Republic of Korea", "KR");
-    } catch {
-      // Older browsers without Intl.DisplayNames simply get no flag.
-    }
+      const index = next++;
+      const provider = providers[index];
+      pending += 1;
+      onAttempt(index, provider);
+      attempt(provider, family, controller.signal).then(
+        (result) => {
+          if (!settled) finish({ result, provider, index });
+        },
+        (error) => {
+          pending -= 1;
+          if (settled) return;
+          failures.set(index, error.message);
+          launch();
+        },
+      );
+      hedge = setTimeout(launch, hedgeMs);
+    };
+    launch();
+  });
+}
+
+// Time a second request on the now-open connection, which is close to one round trip.
+async function measureReused(provider) {
+  try {
+    return (await request(provider)).ms;
+  } catch {
+    return null;
   }
-  return countryNames.get(name.trim()) ?? "";
 }
 
-function flagEmoji(code) {
-  if (typeof code !== "string" || !/^[a-z]{2}$/i.test(code)) return "";
-  return String.fromCodePoint(...[...code.toUpperCase()].map((letter) => 0x1f1a5 + letter.charCodeAt(0)));
-}
-
-function formatPlace(parts) {
-  // Skip a part that an earlier one already covers, e.g. "上海" after "上海市".
-  return cleanParts(parts)
-    .filter((part, index, list) => !list.slice(0, index).some((earlier) => earlier.startsWith(part)))
-    .join(" ");
-}
-
-async function lookupGeo(ip) {
+const geoCache = new Map();
+function lookupGeo(ip) {
   if (!geoCache.has(ip)) {
     geoCache.set(ip, (async () => {
       for (const provider of geoProviders) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), timeoutMs);
         try {
-          const { code, place, network } = provider.read(await requestJson(provider.url(ip), controller.signal));
+          const { data } = await request({ url: provider.url(ip) });
+          const { code, place, network } = provider.read(data);
           const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
           if (text) return { text, host: provider.host, flag: flagEmoji(code) };
         } catch {
           // Try the next database.
-        } finally {
-          clearTimeout(timeout);
         }
       }
       geoCache.delete(ip);
@@ -353,26 +233,54 @@ async function showGeo(probe) {
 
 function showNotes(probe) {
   const details = probe.row.querySelector("[data-details]");
-  details.textContent = probe.notes.join(" · ");
-  details.hidden = probe.notes.length === 0;
+  const notes = [...probe.notes, ...probe.compareNotes];
+  details.textContent = notes.join("；");
+  details.hidden = notes.length === 0;
 }
 
-function setLatency(element, ms) {
-  element.hidden = ms === undefined;
-  if (ms === undefined) return;
-  element.textContent = `${ms} ms`;
-  element.dataset.speed = ms < 300 ? "fast" : ms < 1000 ? "medium" : "slow";
+function setLatency(element, first, reused) {
+  element.hidden = first === undefined;
+  if (first === undefined) return;
+  const value = element.querySelector("[data-latency-value]");
+  const extra = element.querySelector("[data-latency-first]");
+  if (reused === undefined) {
+    value.textContent = `首连 ${first} ms`;
+    extra.textContent = "";
+    element.dataset.speed = "pending";
+    element.title = "首次连接耗时，含 DNS 解析、握手和代理转发；正在测量复用连接的延迟";
+  } else if (reused === null) {
+    value.textContent = `首连 ${first} ms`;
+    extra.textContent = "";
+    element.dataset.speed = speedOf(first, false);
+    element.title = "首次连接耗时，含 DNS 解析、握手和代理转发；复用连接测量失败";
+  } else {
+    value.textContent = `${reused} ms`;
+    extra.textContent = `首连 ${first}`;
+    element.dataset.speed = speedOf(reused);
+    element.title = `复用连接的请求耗时，接近一次往返；首次连接 ${first} ms，含 DNS 解析、握手和代理转发`;
+  }
 }
 
 let finished = 0;
 function markFinished() {
   finished += 1;
   progress.style.setProperty("--done", finished / addressRows.length);
-  summary.textContent = `正在检测 · 已完成 ${finished} / ${addressRows.length}`;
+  summaryProgress.textContent = `正在检测 · 已完成 ${finished} / ${addressRows.length}`;
+}
+
+function fallbackNotes(outcome, providers) {
+  const notes = [];
+  for (let index = 0; index < outcome.index; index += 1) {
+    const reason = outcome.failures.get(index) ?? `${hedgeMs / 1000} s 内未响应`;
+    notes.push(`${hostOf(providers[index])}：${reason}`);
+  }
+  if (notes.length) notes.push(`已改用 ${hostOf(outcome.provider)}`);
+  if (outcome.provider.literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
+  return notes;
 }
 
 async function testProbe(probe) {
-  const { row, family, providers } = probe;
+  const { row, group, providers } = probe;
   const card = row.closest(".card");
   const status = row.querySelector("[data-status]");
   const latency = row.querySelector("[data-latency]");
@@ -382,6 +290,7 @@ async function testProbe(probe) {
   const copy = row.querySelector("[data-copy]");
   probe.result = null;
   probe.notes = [];
+  probe.compareNotes = [];
   showNotes(probe);
   row.dataset.state = "loading";
   card.dataset.busy = "";
@@ -392,48 +301,56 @@ async function testProbe(probe) {
   setLatency(latency);
 
   const started = performance.now();
-  let attempt = "";
+  let label = "";
   const tick = () => {
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
-    setStatus(status, `${attempt}检测中 ${seconds} s`, "loading");
+    setStatus(status, `${label}检测中 ${seconds} s`, "loading");
   };
-  tick();
   const ticker = setInterval(tick, 100);
 
-  const failures = [];
   try {
-    for (const [index, provider] of providers.entries()) {
-      const host = new URL(provider.url).hostname;
+    const outcome = await race(probe, (index, provider) => {
       source.href = provider.url;
-      source.textContent = host;
-      attempt = index ? `备用 ${index}/${providers.length - 1} · ` : "";
+      source.textContent = hostOf(provider);
+      label = index ? `备用 ${index}/${providers.length - 1} · ` : "";
       tick();
-
-      try {
-        probe.result = await fetchAddress(provider, family);
-        probe.geoFromProbe = provider.geo ? host : "";
-        clearInterval(ticker);
-        row.dataset.state = "success";
-        row.dataset.fresh = "";
-        setTimeout(() => delete row.dataset.fresh, 400);
-        readout.textContent = probe.result.ip;
-        setLatency(latency, probe.result.latency);
-        const kind = probe.result.prefix === undefined ? " IP" : "网段";
-        setStatus(status, failures.length ? `备用端点取得${kind}` : `已取得${kind}`, "success");
-        copy.disabled = false;
-        void showGeo(probe);
-        return true;
-      } catch (error) {
-        failures.push(`${host}（${error.message}）`);
-      }
-    }
+    });
     clearInterval(ticker);
-    row.dataset.state = "error";
-    readout.textContent = "—";
-    setStatus(status, "未测到 IP", "error");
-    probe.notes = failures;
+    const kind = group === "google" ? "网段" : " IP";
+
+    if (!outcome.result) {
+      row.dataset.state = "error";
+      readout.textContent = "—";
+      setStatus(status, `未测到${kind.trim()}`, "error");
+      probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index) ?? "未响应"}）`);
+      showNotes(probe);
+      return false;
+    }
+
+    const { result, provider, index } = outcome;
+    probe.result = result;
+    probe.geoFromProbe = provider.geo ? hostOf(provider) : "";
+    source.href = provider.url;
+    source.textContent = hostOf(provider);
+    row.dataset.state = "success";
+    row.dataset.fresh = "";
+    setTimeout(() => delete row.dataset.fresh, 400);
+    readout.textContent = result.ip;
+    setStatus(status, index ? `备用端点取得${kind}` : `已取得${kind}`, "success");
+    copy.disabled = false;
+    probe.notes = fallbackNotes(outcome, providers);
     showNotes(probe);
-    return false;
+    setLatency(latency, result.latency);
+    void showGeo(probe);
+    // JSONP loads a fresh iframe each time, so a second request would not reuse anything.
+    if (provider.request !== "jsonp") {
+      void measureReused(provider).then((ms) => {
+        if (probe.result === result) setLatency(latency, result.latency, ms);
+      });
+    } else {
+      setLatency(latency, result.latency, null);
+    }
+    return true;
   } finally {
     clearInterval(ticker);
     if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
@@ -447,9 +364,9 @@ function compareGoogle(probes) {
     const peers = probes.filter((probe) => probe.group !== "google" && probe.family === google.family && probe.result);
     const matches = peers.filter((peer) => contains(google.result, peer.result));
     if (matches.length) {
-      google.notes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
+      google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
     } else if (peers.length) {
-      google.notes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口均不在此网段`];
+      google.compareNotes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口均不在此网段`];
     }
     showNotes(google);
   }
@@ -458,24 +375,26 @@ function compareGoogle(probes) {
 async function runChecks() {
   refresh.disabled = true;
   refresh.textContent = "检测中…";
+  shared = new Map();
   finished = 0;
   progress.style.setProperty("--done", 0);
   progress.dataset.state = "running";
-  summary.textContent = `正在检测 · 已完成 0 / ${addressRows.length}`;
+  summary.textContent = "";
+  summaryProgress.textContent = `正在检测 · 已完成 0 / ${addressRows.length}`;
   setStatus(ipv6Count, "检测中", "loading");
   const started = performance.now();
   try {
-    const results = await Promise.all(addressRows.map(testProbe));
+    await Promise.all(addressRows.map(testProbe));
     compareGoogle(addressRows);
     const count = (family) => {
       const rows = addressRows.filter((probe) => probe.family === family);
       return `${rows.filter((probe) => probe.result).length} / ${rows.length}`;
     };
     const total = ((performance.now() - started) / 1000).toFixed(1);
-    summary.textContent = `检测完成，用时 ${total} s · IPv4 已取得 ${count("IPv4")} · IPv6 已取得 ${count("IPv6")}（展开下方查看）`;
+    summaryProgress.textContent = "";
+    summary.textContent = `检测完成，用时 ${total} s · IPv4 已取得 ${count("IPv4")} · IPv6 已取得 ${count("IPv6")}`;
     const ipv6Received = addressRows.some((probe) => probe.family === "IPv6" && probe.result);
     setStatus(ipv6Count, `${count("IPv6")} 已取得`, ipv6Received ? "success" : "error");
-    return results;
   } finally {
     progress.dataset.state = "done";
     refresh.disabled = false;
