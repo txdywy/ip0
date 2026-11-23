@@ -233,10 +233,11 @@ function cleanParts(parts) {
 const geoProviders = [
   {
     host: "ipwho.is",
-    url: (ip) => `https://ipwho.is/${encodeURIComponent(ip)}?lang=zh-CN&fields=success,message,country,region,city,connection`,
-    read: ({ success, message, country, region, city, connection = {} }) => {
+    url: (ip) => `https://ipwho.is/${encodeURIComponent(ip)}?lang=zh-CN&fields=success,message,country,country_code,region,city,connection`,
+    read: ({ success, message, country, country_code, region, city, connection = {} }) => {
       if (success === false) throw new Error(message || "查询失败");
       return {
+        code: country_code,
         place: [country, region, city],
         network: [connection.org || connection.isp, connection.asn ? `AS${connection.asn}` : ""],
       };
@@ -249,6 +250,7 @@ const geoProviders = [
       if (error) throw new Error(error);
       const [number, ...name] = typeof asn === "string" ? asn.split(" ") : [];
       return {
+        code: countryCode(country),
         place: [country, region, city],
         network: [company?.name ?? company ?? name.join(" "), number],
       };
@@ -256,6 +258,41 @@ const geoProviders = [
   },
 ];
 const geoCache = new Map();
+
+// Map country names in Chinese or English (e.g. "中国", "United States") to ISO codes.
+let countryNames;
+function countryCode(name) {
+  if (typeof name !== "string" || !name.trim()) return "";
+  if (!countryNames) {
+    countryNames = new Map();
+    try {
+      const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      // Withdrawn or non-country codes that share names with current countries.
+      const skip = new Set(["BU", "CS", "DD", "EU", "EZ", "FX", "NT", "QO", "SU", "TP", "UN", "YD", "YU", "ZR"]);
+      const displays = ["zh-CN", "en"].map((locale) => new Intl.DisplayNames([locale], { type: "region" }));
+      for (const a of letters) {
+        for (const b of letters) {
+          const code = a + b;
+          if (skip.has(code)) continue;
+          for (const display of displays) {
+            const label = display.of(code);
+            if (label && label !== code && !countryNames.has(label)) countryNames.set(label, code);
+          }
+        }
+      }
+      countryNames.set("中国", "CN").set("美国", "US").set("香港", "HK").set("澳门", "MO").set("台湾", "TW");
+      countryNames.set("Hong Kong", "HK").set("Macau", "MO").set("Macao", "MO").set("Korea", "KR").set("Republic of Korea", "KR");
+    } catch {
+      // Older browsers without Intl.DisplayNames simply get no flag.
+    }
+  }
+  return countryNames.get(name.trim()) ?? "";
+}
+
+function flagEmoji(code) {
+  if (typeof code !== "string" || !/^[a-z]{2}$/i.test(code)) return "";
+  return String.fromCodePoint(...[...code.toUpperCase()].map((letter) => 0x1f1a5 + letter.charCodeAt(0)));
+}
 
 function formatPlace(parts) {
   // Skip a part that an earlier one already covers, e.g. "上海" after "上海市".
@@ -271,9 +308,9 @@ async function lookupGeo(ip) {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), timeoutMs);
         try {
-          const { place, network } = provider.read(await requestJson(provider.url(ip), controller.signal));
+          const { code, place, network } = provider.read(await requestJson(provider.url(ip), controller.signal));
           const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
-          if (text) return { text, host: provider.host };
+          if (text) return { text, host: provider.host, flag: flagEmoji(code) };
         } catch {
           // Try the next database.
         } finally {
@@ -292,18 +329,24 @@ async function showGeo(probe) {
   const geo = row.querySelector("[data-geo]");
   const text = row.querySelector("[data-geo-text]");
   const source = row.querySelector("[data-geo-source]");
+  const flag = row.querySelector("[data-flag]");
   geo.hidden = false;
   if (geoFromProbe && result.details.length) {
+    // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
+    const country = result.details[0].split(/\s+/)[0];
+    flag.textContent = flagEmoji(countryCode(country));
     text.textContent = result.details.join(" · ");
     source.textContent = geoFromProbe;
     return;
   }
   geo.dataset.loading = "";
+  flag.textContent = "";
   text.textContent = "正在查询归属地";
   source.textContent = "";
   const info = await lookupGeo(result.ip.split("/")[0]);
   if (probe.result !== result) return;
   delete geo.dataset.loading;
+  flag.textContent = info?.flag ?? "";
   text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
   source.textContent = info?.host ?? "";
 }
@@ -371,6 +414,8 @@ async function testProbe(probe) {
         probe.geoFromProbe = provider.geo ? host : "";
         clearInterval(ticker);
         row.dataset.state = "success";
+        row.dataset.fresh = "";
+        setTimeout(() => delete row.dataset.fresh, 400);
         readout.textContent = probe.result.ip;
         setLatency(latency, probe.result.latency);
         const kind = probe.result.prefix === undefined ? " IP" : "网段";
