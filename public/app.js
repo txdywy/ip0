@@ -21,6 +21,13 @@ const readGoogle = ({ Answer }) => {
   return { ip: record?.slice(prefix.length), details: ["Google 回显网段"] };
 };
 
+// RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
+const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29tAAAQAAE";
+const readGoogleWire = (bytes) => {
+  const text = new TextDecoder("latin1").decode(bytes);
+  return { ip: text.match(/edns0-client-subnet ([\da-f:.]+\/\d+)/i)?.[1], details: ["Google 回显网段"] };
+};
+
 const groups = {
   domestic: "国内",
   overseas: "海外",
@@ -64,7 +71,11 @@ const probes = {
       { url: `https://8.8.8.8${googleEcho}`, read: readGoogle },
       { url: `https://8.8.4.4${googleEcho}`, read: readGoogle },
     ],
-    IPv6: [{ url: `https://dns.google${googleEcho}`, read: readGoogle }],
+    // dns64.dns.google only has AAAA records, so it always measures the IPv6 path.
+    IPv6: [
+      { url: `https://dns64.dns.google${googleEcho}`, read: readGoogle },
+      { url: `https://dns64.dns.google/dns-query?dns=${googleWireQuery}`, read: readGoogleWire, request: requestBytes },
+    ],
   },
 };
 
@@ -143,6 +154,18 @@ async function requestJson(url, signal) {
   return response.json();
 }
 
+async function requestBytes(url, signal) {
+  const response = await fetch(url, {
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 function requestDomesticIPv6(url, signal) {
   // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
   const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); }';
@@ -186,7 +209,7 @@ async function fetchAddress(provider, family) {
     const { ip, details = [] } = provider.read(await request(provider.url, controller.signal));
     const address = getAddress(ip);
     if (!address) throw new Error("无有效 IP");
-    if (address.family !== family) throw new Error(`返回 ${address.family}`);
+    if (address.family !== family) throw new Error(`连接走了 ${address.family}，未走 ${family}`);
     const metadata = (Array.isArray(details) ? details : [details])
       .filter((part) => typeof part === "string" && part.trim())
       .map((part) => part.trim());
@@ -234,7 +257,7 @@ async function testProbe(probe) {
       probe.result = await fetchAddress(provider, family);
       readout.textContent = probe.result.ip;
       showDetails(probe);
-      const kind = probe.result.prefix === undefined ? "IP" : "网段";
+      const kind = probe.result.prefix === undefined ? " IP" : "网段";
       setStatus(status, failures.length ? `备用端点取得${kind}` : `已取得${kind}`, "success");
       copy.disabled = false;
       return true;
