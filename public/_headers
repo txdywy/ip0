@@ -1,9 +1,12 @@
 /*
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/; style-src 'self'; font-src 'self'; img-src data:; connect-src https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://ipinfo.io https://v6.ipinfo.io https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-SojZTumT/U1fOPqGdV00gkCxAhdGA6mYeTJigKQspzM=' https://ipv6.testipv6.cn/ip/ https://www.googletagmanager.com; style-src 'self'; font-src 'self'; img-src data: https://www.googletagmanager.com https://*.google-analytics.com; connect-src https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://ipinfo.io https://v6.ipinfo.io https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
 /app.js
+  Cache-Control: no-cache
+
+/analytics.js
   Cache-Control: no-cache
 
 /style.css
