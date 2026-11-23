@@ -1,0 +1,10 @@
+/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src https://www.google.com data:; connect-src https://uapis.cn https://myip.ipip.net https://api64.ipify.org https://ipinfo.io; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+
+/app.js
+  Cache-Control: no-cache
+
+/style.css
+  Cache-Control: no-cache

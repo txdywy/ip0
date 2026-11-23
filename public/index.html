@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="比较浏览器访问不同目的地时使用的公网出口 IP。">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#101b24">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+  <title>ip0 · 出口 IP 检测</title>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap hero-content">
+      <a class="wordmark" href="./" aria-label="ip0 首页">ip<span>0</span></a>
+      <h1>出口 IP 检测</h1>
+      <p>比较浏览器访问不同目的地时使用的公网 IP。</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="toolbar">
+      <h2>探测结果</h2>
+      <button type="button" id="refresh" class="primary">重新检测</button>
+    </div>
+
+    <div class="results">
+      <section class="card" id="domestic" aria-labelledby="domestic-title">
+        <div class="card-heading">
+          <h3 id="domestic-title">国内出口</h3>
+          <span class="status" data-status>等待检测</span>
+        </div>
+        <p class="endpoint"><a data-source href="https://uapis.cn/api/v1/network/myip" target="_blank" rel="noreferrer">uapis.cn</a></p>
+        <div class="readout">
+          <p class="ip" data-ip>—</p>
+          <button type="button" class="copy" data-copy disabled aria-label="复制国内出口 IP">复制</button>
+        </div>
+        <p class="details" data-details>大陆探测端点看到的地址</p>
+      </section>
+
+      <section class="card" id="overseas" aria-labelledby="overseas-title">
+        <div class="card-heading">
+          <h3 id="overseas-title">普通海外出口</h3>
+          <span class="status" data-status>等待检测</span>
+        </div>
+        <p class="endpoint"><a data-source href="https://api64.ipify.org/?format=json" target="_blank" rel="noreferrer">api64.ipify.org</a></p>
+        <div class="readout">
+          <p class="ip" data-ip>—</p>
+          <button type="button" class="copy" data-copy disabled aria-label="复制普通海外出口 IP">复制</button>
+        </div>
+        <p class="details" data-details>海外探测端点看到的地址</p>
+      </section>
+
+      <section class="card" id="proxy" aria-labelledby="proxy-title">
+        <div class="card-heading">
+          <h3 id="proxy-title">代理分流参考</h3>
+          <span class="status" data-status>等待检测</span>
+        </div>
+        <p class="endpoint"><a data-source href="https://ipinfo.io/json" target="_blank" rel="noreferrer">ipinfo.io</a></p>
+        <div class="readout">
+          <p class="ip" data-ip>—</p>
+          <button type="button" class="copy" data-copy disabled aria-label="复制代理分流参考 IP">复制</button>
+        </div>
+        <p class="details" data-details>IPinfo 看到的地址</p>
+        <div class="google">
+          <span>Google 连通性</span>
+          <span id="google-status" class="status">等待检测</span>
+        </div>
+      </section>
+    </div>
+
+    <p id="summary" role="status" class="summary">正在准备检测…</p>
+    <noscript>启用 JavaScript 后即可运行出口检测。</noscript>
+    <details class="notes">
+      <summary>如何解读结果</summary>
+      <div>
+        <p>每栏显示对应域名实际看到的公网 IP。分流取决于你的代理规则，多个目的地显示相同 IP 也属于正常结果。IPv4 和 IPv6 可能使用不同出口。</p>
+        <p>第三栏的 IP 来自 IPinfo。Google 连通性单独检查 <code>www.google.com</code> 的资源能否加载。</p>
+        <p>检测时，浏览器向列出的服务直接发出请求。ip0 不收集或保存检测结果。</p>
+      </div>
+    </details>
+  </main>
+</body>
+</html>
