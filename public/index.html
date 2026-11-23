@@ -91,7 +91,7 @@
       <summary>如何解读结果</summary>
       <div>
         <p>浏览器访问不同目的地时，可能使用不同出口。IPv4 和 IPv6 分别发起请求。未取得结果也可能是端点暂时不可用。</p>
-        <p>第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。<code>dns.google</code> 同时有 IPv4 和 IPv6 地址，它返回哪一类，就计入哪一行；IPv4 行没拿到结果时改用 <code>8.8.8.8</code>，这是 IP 地址，按域名分流的代理规则对它不起作用。</p>
+        <p>第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。<code>dns.google</code> 同时有 IPv4 和 IPv6 地址，两行共用这一次请求，它返回哪一类地址，就计入哪一行；IPv4 行没拿到结果时改用 <code>8.8.8.8</code>，这是 IP 地址，按域名分流的代理规则对它不起作用。</p>
         <p>每行先请求主端点；主端点失败，或 1.5 秒内没有响应，就同时请求下一个备用端点，先成功的结果生效。用到备用端点时，行内会写明主端点的情况。</p>
         <p>延迟标签显示复用已建立连接时的请求耗时，接近一次网络往返。“首连”是第一次请求的耗时，额外包含 DNS 解析、TCP/TLS 握手和代理转发。</p>
         <p>“更多检测”里，AWS 栏的 IPv4 行请求只有 IPv4 地址的 <code>checkip.amazonaws.com</code>，IPv6 行请求 AWS 的双栈端点 <code>checkip.global.api.aws</code>。Cloudflare 栏分别请求只有 IPv4 或只有 IPv6 地址的 <code>ipv4.</code> / <code>ipv6.cloudflare-dns.com</code> 的 trace 页面，备用 <code>www.cloudflare.com</code>，并显示你接入的 Cloudflare 节点（机场代码）和 WARP 状态。</p>

@@ -129,7 +129,7 @@ async function attempt(provider, family, signal) {
     ? await untilAborted(fetchShared(provider), signal)
     : await fetchAddress(provider, signal);
   if (result.family !== family) {
-    throw new Error(`连接走了 ${result.family}${provider.stack === "dual" ? `，结果计入 ${result.family} 行` : ""}`);
+    throw new Error(`连接走了 ${result.family}`);
   }
   return result;
 }
@@ -327,7 +327,7 @@ async function testProbe(probe) {
     if (!outcome.result) {
       row.dataset.state = "error";
       readout.textContent = "—";
-      setStatus(status, `未测到${kind.trim()}`, "error");
+      setStatus(status, `未测到${kind}`, "error");
       probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index) ?? "未响应"}）`);
       showNotes(probe);
       return false;
