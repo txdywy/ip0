@@ -42,7 +42,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 统计
 
-正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载；引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 也已在 CSP 中放行（脚本 `static.cloudflareinsights.com`，上报 `cloudflareinsights.com`），它不使用 Cookie。
+正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载；引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 也已在 CSP 中放行（脚本 `static.cloudflareinsights.com`，上报 `cloudflareinsights.com` 和本站的 `/cdn-cgi/rum`，后者通过 `connect-src 'self'` 放行），它不使用 Cookie。
 
 ## 本地运行
 
