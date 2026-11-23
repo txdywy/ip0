@@ -4,9 +4,7 @@
 <script>
 // Runs in a sandboxed iframe so the main page's CSP can stay host-specific:
 // CSP host sources cannot name IPv6 literals such as [2606:4700:4700::1111].
-// Only Cloudflare resolver trace pages are fetched; each is timed twice, the
-// second time on the connection the first request opened. The first result is
-// sent as soon as it arrives; the reused timing follows in a second message.
+// Current pages request one sample at a time; older open tabs expect both phases.
 const allowed = /^https:\/\/(?:1\.1\.1\.1|1\.0\.0\.1|\[2606:4700:4700::1111\]|\[2606:4700:4700::1001\])\/cdn-cgi\/trace$/;
 async function timed(url, timeout) {
   const controller = new AbortController();
@@ -26,21 +24,23 @@ async function timed(url, timeout) {
 }
 addEventListener("message", async (event) => {
   if (event.source !== parent || event.data?.type !== "ip0-probe") return;
-  const { id, url, timeout } = event.data;
+  const { id, url, timeout, single } = event.data;
   const reply = (data) => parent.postMessage({ type: "ip0-probe-result", id, ...data }, "*");
   if (!allowed.test(url)) return reply({ error: "blocked" });
-  let first;
   try {
-    first = await timed(url, timeout);
+    reply({ phase: "first", ...await timed(url, timeout) });
   } catch (error) {
     return reply({ error: error.message, ms: error.ms });
   }
-  reply({ phase: "first", body: first.body, ms: first.ms });
-  let reusedMs = null;
-  try {
-    reusedMs = (await timed(url, timeout)).ms;
-  } catch {}
-  reply({ phase: "reused", ms: reusedMs });
+  if (!single) {
+    let ms = null;
+    try {
+      ms = (await timed(url, timeout)).ms;
+    } catch {
+      // Old pages display the first sample if the follow-up fails.
+    }
+    reply({ phase: "reused", ms });
+  }
 });
 parent.postMessage({ type: "ip0-probe-ready" }, "*");
 </script>

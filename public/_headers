@@ -11,10 +11,10 @@
   Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-V79b5CLenettIUM8SDpS8EBzN3ffZwOVe74jU6Rsb7Y=' https://ipv6.testipv6.cn/ip/ https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src 'self' data: https://www.googletagmanager.com https://*.google-analytics.com; connect-src 'self' https://uapis.cn https://myip.ipip.net https://api.ipify.org https://api6.ipify.org https://api-ipv4.ip.sb https://api-ipv6.ip.sb https://dns.google https://dns64.dns.google https://8.8.8.8 https://8.8.4.4 https://ipwho.is https://api.ipapi.is https://checkip.amazonaws.com https://checkip.global.api.aws https://ipv4.cloudflare-dns.com https://ipv6.cloudflare-dns.com https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://cloudflareinsights.com; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
 /probe/
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-Kr4/d0aAgiK5ezY2vnWpjOHbsLo0sryz7iLxulOLr9E='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-tqIkRPRWRg2QkpXlpiIt/sF6SOtgvqkZ/7ok/7jGXGE='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 
 /probe/index.html
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-Kr4/d0aAgiK5ezY2vnWpjOHbsLo0sryz7iLxulOLr9E='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-tqIkRPRWRg2QkpXlpiIt/sF6SOtgvqkZ/7ok/7jGXGE='; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 
 /app.js
   Cache-Control: no-cache
@@ -23,6 +23,9 @@
   Cache-Control: no-cache
 
 /endpoints.js
+  Cache-Control: no-cache
+
+/probe-runner.js
   Cache-Control: no-cache
 
 /analytics.js

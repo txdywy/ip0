@@ -63,13 +63,24 @@ const reservedRanges = [
   ["127.0.0.0/8", "本机回环地址"],
   ["169.254.0.0/16", "链路本地地址"],
   ["198.18.0.0/15", "基准测试网段，常见于代理软件的 fake-ip"],
+  ["192.0.2.0/24", "文档示例地址"],
+  ["198.51.100.0/24", "文档示例地址"],
+  ["203.0.113.0/24", "文档示例地址"],
   ["0.0.0.0/8", "保留地址"],
+  ["224.0.0.0/4", "组播地址"],
+  ["255.255.255.255/32", "广播地址"],
   ["240.0.0.0/4", "保留地址"],
+  ["::/128", "未指定地址"],
   ["fc00::/7", "内网地址（ULA）"],
   ["fe80::/10", "链路本地地址"],
+  ["ff00::/8", "组播地址"],
   ["::1/128", "本机回环地址"],
   ["64:ff9b::/96", "NAT64 转换地址"],
+  ["64:ff9b:1::/48", "NAT64 转换地址"],
+  ["100::/64", "丢弃地址"],
+  ["2001:2::/48", "基准测试网段"],
   ["2001:db8::/32", "文档示例地址"],
+  ["3fff::/20", "文档示例地址"],
 ].map(([cidr, label]) => [getAddress(cidr), label]);
 
 // Returns a label for private or special-purpose addresses and networks, or "".
@@ -77,7 +88,7 @@ export function reservedLabel(address) {
   if (!address) return "";
   const base = getAddress(address.ip.split("/")[0]);
   for (const [range, label] of reservedRanges) {
-    if (range.family === base.family && contains(range, base)) return label;
+    if ((address.prefix === undefined || address.prefix >= range.prefix) && contains(range, base)) return label;
   }
   return "";
 }
@@ -142,16 +153,28 @@ export const readIpip = ({ data } = {}) => ({ ip: data?.ip, details: data?.locat
 // Google's authoritative DNS echoes the EDNS client subnet it received from
 // Google Public DNS, i.e. the address Google saw for this browser, truncated.
 const subnetPrefix = "edns0-client-subnet ";
+function googleSubnet(value) {
+  const subnet = getAddress(value);
+  return subnet?.prefix > 0 ? subnet.ip : undefined;
+}
+
 export const readGoogle = ({ Answer } = {}) => {
-  const record = Array.isArray(Answer)
-    ? Answer.map(({ data }) => (typeof data === "string" ? data.replace(/"/g, "").trim() : ""))
-        .find((data) => data.startsWith(subnetPrefix))
-    : undefined;
-  return { ip: record?.slice(subnetPrefix.length) };
+  for (const answer of Array.isArray(Answer) ? Answer : []) {
+    if (typeof answer?.data !== "string") continue;
+    const record = answer.data.replace(/"/g, "").trim();
+    if (!record.startsWith(subnetPrefix)) continue;
+    const ip = googleSubnet(record.slice(subnetPrefix.length));
+    if (ip) return { ip };
+  }
+  return { ip: undefined };
 };
 export const readGoogleWire = (bytes) => {
   const text = new TextDecoder("latin1").decode(bytes);
-  return { ip: text.match(/edns0-client-subnet ([\da-f:.]+\/\d+)/i)?.[1] };
+  for (const [, value] of text.matchAll(/edns0-client-subnet ([\da-f:.]+\/\d+)/gi)) {
+    const ip = googleSubnet(value);
+    if (ip) return { ip };
+  }
+  return { ip: undefined };
 };
 
 // Cloudflare /cdn-cgi/trace returns key=value lines, e.g. "ip=…", "colo=HKG", "warp=off".
@@ -190,8 +213,8 @@ export function readIpapi({ error, country, region, city, company, asn } = {}) {
   };
 }
 
-// A reused connection is close to one round trip; a first connection adds DNS and handshakes.
-export function speedOf(ms, reused = true) {
-  const [fast, medium] = reused ? [150, 500] : [400, 1200];
+// Follow-up samples use tighter thresholds than single requests.
+export function speedOf(ms, followUp = true) {
+  const [fast, medium] = followUp ? [150, 500] : [400, 1200];
   return ms < fast ? "fast" : ms < medium ? "medium" : "slow";
 }

@@ -28,10 +28,11 @@ export function stamp({ write = false } = {}) {
   const plan = [
     ["lib.js", []],
     ["endpoints.js", ["lib.js"]],
-    ["app.js", ["lib.js", "endpoints.js"]],
+    ["probe-runner.js", []],
+    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js"]],
     ["style.css", []],
     ["analytics.js", []],
-    ["index.html", ["style.css", "lib.js", "endpoints.js", "analytics.js", "app.js"]],
+    ["index.html", ["style.css", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "app.js"]],
   ];
   for (const [name, deps] of plan) {
     output[name] = retarget(read(name), deps, hashes);
