@@ -5,7 +5,8 @@
 // it has both. A dual-stack request is shared by both rows of a column, so an
 // answer in the "wrong" family still fills the other row.
 // request: "json" (default), "text" for plain bodies, "bytes" for binary bodies, "jsonp" for the
-// sandboxed script loader in app.js.
+// sandboxed script loader in app.js, "frame" for public/probe.html, which fetches
+// IP-literal URLs that the main page's CSP cannot name.
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
 
 import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readText, readTrace, readUapis } from "./lib.js";
@@ -17,7 +18,6 @@ export const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29t
 const ipip = { url: "https://myip.ipip.net/json", stack: "dual", geo: true, read: readIpip };
 const dnsGoogle = { url: `https://dns.google${googleEcho}`, stack: "dual", read: readGoogle };
 
-const cloudflareWww = { url: "https://www.cloudflare.com/cdn-cgi/trace", stack: "dual", request: "text", read: readTrace };
 
 export const groups = {
   domestic: "国内",
@@ -77,14 +77,15 @@ export const probes = {
     // AWS's dual-stack checkip; it answers in whichever family the browser picks.
     IPv6: [{ url: "https://checkip.global.api.aws/", stack: "dual", request: "text", read: readText }],
   },
+  // Cloudflare's public resolver addresses, reached directly by IP.
   cloudflare: {
     IPv4: [
-      { url: "https://ipv4.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv4", request: "text", read: readTrace },
-      cloudflareWww,
+      { url: "https://1.1.1.1/cdn-cgi/trace", stack: "IPv4", literal: true, request: "frame", read: readTrace },
+      { url: "https://1.0.0.1/cdn-cgi/trace", stack: "IPv4", literal: true, request: "frame", read: readTrace },
     ],
     IPv6: [
-      { url: "https://ipv6.cloudflare-dns.com/cdn-cgi/trace", stack: "IPv6", request: "text", read: readTrace },
-      cloudflareWww,
+      { url: "https://[2606:4700:4700::1111]/cdn-cgi/trace", stack: "IPv6", literal: true, request: "frame", read: readTrace },
+      { url: "https://[2606:4700:4700::1001]/cdn-cgi/trace", stack: "IPv6", literal: true, request: "frame", read: readTrace },
     ],
   },
 };

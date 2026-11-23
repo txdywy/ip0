@@ -41,6 +41,59 @@ const requesters = {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   },
+  // IP-literal trace pages run in public/probe.html, whose own CSP can name IPv6 literals.
+  frame(url, signal) {
+    const iframe = document.createElement("iframe");
+    iframe.hidden = true;
+    iframe.title = "Cloudflare 探测";
+    iframe.sandbox = "allow-scripts";
+    iframe.referrerPolicy = "no-referrer";
+    iframe.src = "./probe.html";
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表" };
+    let settleReused;
+    const reused = new Promise((resolve) => (settleReused = resolve));
+    const lingering = setTimeout(() => cleanup(), timeoutMs * 2);
+
+    function cleanup() {
+      clearTimeout(lingering);
+      window.removeEventListener("message", onMessage);
+      signal.removeEventListener("abort", onAbort);
+      iframe.remove();
+      settleReused(null);
+    }
+    let resolveFirst;
+    let rejectFirst;
+    function onMessage(event) {
+      if (event.source !== iframe.contentWindow || event.origin !== "null") return;
+      const data = event.data;
+      if (data?.type === "ip0-probe-ready") {
+        iframe.contentWindow.postMessage({ type: "ip0-probe", id, url, timeout: timeoutMs }, "*");
+        return;
+      }
+      if (data?.type !== "ip0-probe-result" || data.id !== id) return;
+      if (data.error) {
+        cleanup();
+        rejectFirst(new Error(errors[data.error] ?? data.error));
+      } else if (data.phase === "first") {
+        resolveFirst({ timed: true, data: data.body, ms: data.ms, reused });
+      } else if (data.phase === "reused") {
+        settleReused(Number.isFinite(data.ms) ? data.ms : null);
+        cleanup();
+      }
+    }
+    function onAbort() {
+      cleanup();
+      rejectFirst(signal.reason);
+    }
+    return new Promise((resolve, reject) => {
+      resolveFirst = resolve;
+      rejectFirst = reject;
+      window.addEventListener("message", onMessage);
+      signal.addEventListener("abort", onAbort, { once: true });
+      document.body.append(iframe);
+    });
+  },
   jsonp(url, signal) {
     // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
     const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); }';
@@ -88,6 +141,8 @@ async function request(provider, signal) {
   const started = performance.now();
   try {
     const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
+    // The probe frame times the fetch itself, which leaves out the frame's own load time.
+    if (data?.timed) return { data: data.data, ms: data.ms, reused: data.reused };
     return { data, ms: Math.round(performance.now() - started) };
   } catch (error) {
     if (signal?.aborted) throw new Error("已取消");
@@ -102,11 +157,11 @@ async function request(provider, signal) {
 }
 
 async function fetchAddress(provider, signal) {
-  const { data, ms } = await request(provider, signal);
+  const { data, ms, reused } = await request(provider, signal);
   const { ip, details, extra } = provider.read(data);
   const address = getAddress(ip);
   if (!address) throw new Error("无有效 IP");
-  return { ...address, latency: ms, details: cleanParts(details), extra: cleanParts(extra) };
+  return { ...address, latency: ms, reused, details: cleanParts(details), extra: cleanParts(extra) };
 }
 
 // Dual-stack answers are shared by both rows of a column within one run.
@@ -281,7 +336,8 @@ function fallbackNotes(outcome, providers) {
     notes.push(`${hostOf(providers[index])}：${reason}`);
   }
   if (notes.length) notes.push(`已改用 ${hostOf(outcome.provider)}`);
-  if (outcome.provider.literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
+  // Only worth saying when a domain-based primary fell back to an IP literal.
+  if (outcome.provider.literal && !providers[0].literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
   return notes;
 }
 
@@ -348,14 +404,12 @@ async function testProbe(probe) {
     showNotes(probe);
     setLatency(latency, result.latency);
     void showGeo(probe);
-    // JSONP loads a fresh iframe each time, so a second request would not reuse anything.
-    if (provider.request !== "jsonp") {
-      void measureReused(provider).then((ms) => {
-        if (probe.result === result) setLatency(latency, result.latency, ms);
-      });
-    } else {
-      setLatency(latency, result.latency, null);
-    }
+    // The probe frame times its own second request; JSONP loads a fresh iframe each
+    // time, so a second request there would not reuse anything.
+    const reused = result.reused ?? (provider.request === "jsonp" ? Promise.resolve(null) : measureReused(provider));
+    void reused.then((ms) => {
+      if (probe.result === result) setLatency(latency, result.latency, ms);
+    });
     return true;
   } finally {
     clearInterval(ticker);

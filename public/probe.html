@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ip0 probe</title>
+<script>
+// Runs in a sandboxed iframe so the main page's CSP can stay host-specific:
+// CSP host sources cannot name IPv6 literals such as [2606:4700:4700::1111].
+// Only Cloudflare resolver trace pages are fetched; each is timed twice, the
+// second time on the connection the first request opened. The first result is
+// sent as soon as it arrives; the reused timing follows in a second message.
+const allowed = /^https:\/\/(?:1\.1\.1\.1|1\.0\.0\.1|\[2606:4700:4700::1111\]|\[2606:4700:4700::1001\])\/cdn-cgi\/trace$/;
+async function timed(url, timeout) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  const started = performance.now();
+  try {
+    const response = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return { body: await response.text(), ms: Math.round(performance.now() - started) };
+  } catch (error) {
+    throw new Error(controller.signal.aborted ? "timeout" : error instanceof TypeError ? "network" : error.message);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+addEventListener("message", async (event) => {
+  if (event.source !== parent || event.data?.type !== "ip0-probe") return;
+  const { id, url, timeout } = event.data;
+  const reply = (data) => parent.postMessage({ type: "ip0-probe-result", id, ...data }, "*");
+  if (!allowed.test(url)) return reply({ error: "blocked" });
+  let first;
+  try {
+    first = await timed(url, timeout);
+  } catch (error) {
+    return reply({ error: error.message });
+  }
+  reply({ phase: "first", body: first.body, ms: first.ms });
+  let reusedMs = null;
+  try {
+    reusedMs = (await timed(url, timeout)).ms;
+  } catch {}
+  reply({ phase: "reused", ms: reusedMs });
+});
+parent.postMessage({ type: "ip0-probe-ready" }, "*");
+</script>
