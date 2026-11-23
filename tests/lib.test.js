@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  contains, countryCode, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
+  contains, countryCode, diagnose, readStun, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
   speedOf,
 } from "../public/lib.js";
 
@@ -87,4 +87,37 @@ test("reserved ranges are named instead of looked up", () => {
   assert.equal(reservedLabel(getAddress("203.0.113.8")), "文档示例地址");
   assert.equal(reservedLabel(getAddress("3fff::1")), "文档示例地址");
   assert.equal(reservedLabel(getAddress("::")), "未指定地址");
+});
+
+test("readStun keeps the row's address family", () => {
+  assert.deepEqual(readStun("IPv4")(["2001:db8::1", "203.0.113.9"]), { ip: "203.0.113.9" });
+  assert.throws(() => readStun("IPv6")(["203.0.113.9"]), /其他地址族/);
+  assert.throws(() => readStun("IPv4")([]), /UDP/);
+});
+
+test("diagnose explains how traffic is split", () => {
+  const row = (ip, code = "", extra = {}) => ({ state: "success", result: getAddress(ip), code, ...extra });
+  const split = diagnose({
+    domestic: row("114.88.12.34", "CN"),
+    overseas: row("45.76.10.20", "JP"),
+    google: row("45.76.10.0/24", "", { literal: true }),
+    aws: row("45.76.10.20"),
+    cloudflare: row("114.88.12.34"),
+    webrtc: row("114.88.12.34"),
+  });
+  assert.deepEqual(split.map((line) => line.tone), ["ok", "ok", "ok", "info", "warn"]);
+  assert.match(split[0].text, /分流生效/);
+  assert.match(split[1].text, /8\.8\.8\.8/);
+  assert.match(split[4].text, /泄露了国内出口/);
+
+  const global = diagnose({ domestic: row("45.76.10.20", "JP"), overseas: row("45.76.10.20", "JP"), webrtc: { state: "error" } });
+  assert.match(global[0].text, /全局代理/);
+  assert.equal(global.at(-1).tone, "ok");
+
+  const direct = diagnose({ domestic: row("114.88.12.34", "CN"), overseas: row("114.88.12.34", "CN"), google: { state: "error" } });
+  assert.match(direct[0].text, /没有使用代理/);
+  assert.match(direct[1].text, /可能无法访问 Google/);
+
+  assert.match(diagnose({ domestic: { state: "loading" } })[0].text, /正在检测/);
+  assert.match(diagnose({ domestic: { state: "error" }, overseas: row("45.76.10.20", "JP") })[0].text, /国内出口未测到/);
 });

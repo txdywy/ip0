@@ -189,7 +189,7 @@ test("completes and retries the main checks while a folded panel is still runnin
   } finally {
     release.resolve();
   }
-  await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
+  await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
   await page.locator("#extra-panel summary").click();
   await expect(page.locator("#aws .address").nth(1).locator("[data-status]")).toHaveText("IPv6 未验证");
   await expect(page.locator("#aws [data-geo-text]").first()).toHaveText("文档示例地址");
@@ -201,7 +201,7 @@ test("validates both samples returned through the Cloudflare sandbox", async ({ 
     if (hostname === "1.1.1.1" && count === 2) return txt("ip=198.18.0.8\n");
   });
   await open(page);
-  await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
+  await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
   await page.locator("#extra-panel summary").click();
   const rows = page.locator("#cloudflare .address");
   await expect(rows.first().locator("[data-ip]")).toHaveText("198.18.0.7");
@@ -235,4 +235,26 @@ test("rechecks the URL before adding Analytics", async ({ context, page }) => {
   }
   await expect(page.locator("html")).toHaveAttribute("data-measurements-done", "");
   expect(hits(analyticsPath)).toBe(0);
+});
+
+test("summarises the split and copies a plain-text report", async ({ context, page }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await useFixtures(context);
+  await open(page);
+  await mainDone(page);
+  const lines = page.locator("#verdict-lines li");
+  await expect(lines.first()).toHaveText("国内和海外网站使用不同出口");
+  // The fixture's domestic IP 45.76.10.20 lies inside Google's 45.76.10.0/24.
+  await expect(lines.filter({ hasText: "Google" })).toHaveText("Google 走了国内出口，可能无法访问 Google");
+  await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
+  await expect(lines.filter({ hasText: "WebRTC" })).toHaveText("WebRTC 没有拿到公网 IP，不会经 UDP 泄露");
+  await expect(page.locator('#glance a[href="#overseas"] .glance-ip')).toHaveText("8.8.4.4");
+
+  await page.locator("#copy-all").click();
+  await expect(page.locator("#copy-all")).toHaveText("已复制");
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain("【IPv4】");
+  expect(report).toContain("海外：8.8.4.4");
+  expect(report).toContain("【诊断】");
+  await expect(page.locator("#copy-all")).toHaveText("复制结果", { timeout: 3000 });
 });
