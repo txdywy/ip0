@@ -258,3 +258,31 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
   expect(report).toContain("【诊断】");
   await expect(page.locator("#copy-all")).toHaveText("复制结果", { timeout: 3000 });
 });
+
+test("shows the loading screen with real progress before styles and scripts arrive", async ({ context, page }) => {
+  await useFixtures(context);
+  const gate = Promise.withResolvers();
+  await context.route(/\/(style\.css|app\.js)\?v=/, async (route) => {
+    await gate.promise;
+    await route.fallback();
+  });
+  await page.goto(origin + "/", { waitUntil: "commit" });
+  const boot = page.locator("#boot");
+  await expect(boot).toBeVisible();
+  await expect(page.locator("#boot-step")).toContainText("正在加载样式");
+  await expect(page.locator("#boot-step")).toContainText("/ 5");
+  await expect(page.locator("h1")).toBeHidden();
+  gate.resolve();
+  await expect(boot).toHaveCount(0);
+  await expect(page.locator("h1")).toBeVisible();
+  await expect(page.locator("html")).not.toHaveClass(/booting/);
+  await mainDone(page);
+});
+
+test("offers a reload when a page file fails to load", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route(/\/style\.css\?v=/, (route) => route.abort());
+  await page.goto(origin + "/", { waitUntil: "commit" });
+  await expect(page.locator("#boot-step")).toHaveText("有文件没能加载下来");
+  await expect(page.locator("#boot-reload")).toBeVisible();
+});

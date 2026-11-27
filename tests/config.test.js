@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import test from "node:test";
 import { geoProviders, probes } from "../public/endpoints.js";
 
@@ -83,4 +84,22 @@ test("every row lists endpoints that can answer in its family", () => {
       }
     }
   }
+});
+
+test("the inline loading screen is allowed by CSP and fits the first round trip", () => {
+  const page = read("index.html");
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const styles = [...page.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1]);
+  assert.equal(scripts.length, 1, "index.html should have exactly one inline script");
+  assert.equal(styles.length, 1, "index.html should have exactly one inline style");
+  const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+  assert.ok(directive("script-src").includes(hash(scripts[0])), "_headers script-src misses the inline loading script hash");
+  assert.ok(directive("style-src").includes(hash(styles[0])), "_headers style-src misses the inline loading style hash");
+  assert.ok(!/<link rel="stylesheet"/.test(page.replace(/<noscript>[\s\S]*?<\/noscript>/g, "")), "a render-blocking stylesheet would delay the loading screen");
+  // Cloudflare compresses HTML, so the gzip size is what the first round trip carries.
+  assert.ok(gzipSync(page).length < 14 * 1024, "compressed index.html should fit in about one TCP round trip (14 KB)");
+});
+
+test("app.js tells the loading screen when the page is ready", () => {
+  assert.match(read("app.js"), /dispatchEvent\(new Event\("ip0:ready"\)\)/);
 });

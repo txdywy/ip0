@@ -766,3 +766,4 @@ copyAll.addEventListener("click", () => copyText(copyAll, reportText()));
 clearLegacyGeoStorage();
 refresh.addEventListener("click", runChecks);
 runChecks();
+document.dispatchEvent(new Event("ip0:ready"));
