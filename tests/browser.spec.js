@@ -304,3 +304,43 @@ test("still loads the stylesheet if the inline loading script is blocked", async
   await expect(page.locator("h1")).toBeVisible();
   await expect(page.locator(".hero")).toHaveCSS("background-color", /rgb\((16, 27, 36|8, 16, 22)\)/);
 });
+
+// TEMP: preview screenshots and simulated slow-network first paint. Removed before merge.
+for (const scheme of ["light", "dark"]) {
+  test(`TEMP splash screenshot ${scheme}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 760 }, colorScheme: scheme });
+    await useFixtures(context);
+    const gate = Promise.withResolvers();
+    await context.route(/\/(style\.css|app\.js)\?v=/, async (route) => { await gate.promise; await route.fallback(); });
+    const page = await context.newPage();
+    await page.goto(origin + "/", { waitUntil: "commit" });
+    await page.waitForTimeout(1300);
+    const shot = await page.screenshot({ type: "jpeg", quality: 55 });
+    console.log(`SHOT-${scheme}:` + shot.toString("base64"));
+    gate.resolve();
+    await context.close();
+  });
+}
+
+test("TEMP simulated slow network first paint, old vs new", async ({ browser }) => {
+  for (const [name, html] of [["old", await readFile(new URL("old-index.html", import.meta.url))], ["new", await readFile(new URL("index.html", publicDir))]]) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 760 } });
+    await useFixtures(context);
+    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await context.route(/\/(style\.css|app\.js|lib\.js|endpoints\.js|probe-runner\.js)\?v=/, async (route) => { await delay(900); await route.fallback(); });
+    await context.route(origin + "/", async (route) => {
+      await delay(500);
+      const policy = Object.fromEntries(sourceHeaders.find(([path]) => path === "/")[1])["content-security-policy"];
+      await route.fulfill({ contentType: types.html, headers: { "content-security-policy": policy }, body: html });
+    });
+    const page = await context.newPage();
+    const start = Date.now();
+    await page.goto(origin + "/", { waitUntil: "commit" });
+    await page.locator("#summary").filter({ hasText: /检测中|检测完成|正在检测/ }).or(page.locator("#summary-progress").filter({ hasText: "正在检测" })).first().waitFor({ state: "attached" });
+    await expect(page.locator("h1")).toBeVisible({ timeout: 10000 });
+    const ready = Date.now() - start;
+    const fcp = await page.evaluate(() => performance.getEntriesByName("first-contentful-paint")[0]?.startTime);
+    console.log(`TIMING ${name}: first paint ${Math.round(fcp)} ms, page usable ${ready} ms`);
+    await context.close();
+  }
+});
