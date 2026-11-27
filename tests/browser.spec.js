@@ -258,3 +258,49 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
   expect(report).toContain("【诊断】");
   await expect(page.locator("#copy-all")).toHaveText("复制结果", { timeout: 3000 });
 });
+
+test("shows the loading screen with real progress before styles and scripts arrive", async ({ context, page }) => {
+  await useFixtures(context);
+  const gate = Promise.withResolvers();
+  await context.route(/\/(style\.css|app\.js)\?v=/, async (route) => {
+    await gate.promise;
+    await route.fallback();
+  });
+  await page.goto(origin + "/", { waitUntil: "commit" });
+  const boot = page.locator("#boot");
+  await expect(boot).toBeVisible();
+  await expect(page.locator("#boot-step")).toContainText("正在加载样式");
+  await expect(page.locator("#boot-step")).toContainText("/ 5");
+  await expect(page.locator("h1")).toBeHidden();
+  gate.resolve();
+  await expect(boot).toHaveCount(0);
+  await expect(page.locator("h1")).toBeVisible();
+  await expect(page.locator("html")).not.toHaveClass(/booting/);
+  await mainDone(page);
+});
+
+test("offers a reload when a page file fails to load", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route(/\/style\.css\?v=/, (route) => route.abort());
+  await page.goto(origin + "/", { waitUntil: "commit" });
+  await expect(page.locator("#boot-step")).toHaveText("有文件没能加载下来");
+  await expect(page.locator("#boot-reload")).toBeVisible();
+});
+
+test("still loads the stylesheet if the inline loading script is blocked", async ({ context, page }) => {
+  await useFixtures(context);
+  const html = await readFile(new URL("index.html", publicDir), "utf8");
+  const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const { createHash } = await import("node:crypto");
+  const hash = `'sha256-${createHash("sha256").update(inline).digest("base64")}'`;
+  const policy = Object.fromEntries(sourceHeaders.find(([path]) => path === "/")[1])["content-security-policy"];
+  await context.route(origin + "/", (route) => route.fulfill({
+    contentType: types.html,
+    headers: { "content-security-policy": policy.replace(` ${hash}`, "") },
+    body: html,
+  }));
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("h1")).toBeVisible();
+  await expect(page.locator(".hero")).toHaveCSS("background-color", /rgb\((16, 27, 36|8, 16, 22)\)/);
+});

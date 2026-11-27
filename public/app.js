@@ -766,3 +766,12 @@ copyAll.addEventListener("click", () => copyText(copyAll, reportText()));
 clearLegacyGeoStorage();
 refresh.addEventListener("click", runChecks);
 runChecks();
+// The inline loading script attaches style.css. If something blocked that script, attach it here.
+const preloadedStyle = document.querySelector('link[rel="preload"][as="style"]');
+if (preloadedStyle && !document.querySelector(`link[rel="stylesheet"][href="${preloadedStyle.href}"]`)) {
+  const sheet = document.createElement("link");
+  sheet.rel = "stylesheet";
+  sheet.href = preloadedStyle.href;
+  document.head.append(sheet);
+}
+document.dispatchEvent(new Event("ip0:ready"));
