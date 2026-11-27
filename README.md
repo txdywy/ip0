@@ -65,6 +65,17 @@ WebRTC 栏用 `RTCPeerConnection` 向 STUN 服务器收集 srflx 候选，即浏
 
 修改内联的 `<style>` 或 `<script>` 后，要同步更新 `_headers` 里 `/` 和 `/index.html` 的 `style-src`、`script-src` 哈希，`node --test` 会检查。
 
+### 再次访问
+
+首次打开时，白屏时间主要花在 DNS 解析、TCP 和 TLS 握手、等首字节上，页面代码改不了这一段。再次打开时由 `public/sw.js` 省掉它：
+
+- 检测全部结束后，`app.js` 才注册 Service Worker，避免额外下载挤占测速。Service Worker 不接管当前页面。
+- 它保存首页和首页引用的带版本号的脚本、样式。只有这些文件都存好后才存首页，缓存里的页面总能配上对应版本的文件。
+- 之后打开首页时直接用缓存画出页面，同时在后台取最新首页，下次打开生效。带查询参数的地址、`/probe/` 和其他站点的请求都不经过缓存，探测结果和延迟不受影响。
+- 带版本号的脚本和样式以 `immutable` 缓存一年，内容一变版本号就变；`sw.js` 以 `no-cache` 提供。全站发送 HSTS，再次输入不带 `https` 的地址时不用先跳转一次。
+
+部署新版本后，已经访问过的浏览器第一次打开仍是旧版，再打开一次才是新版。
+
 ## 本地运行
 
 ```sh
@@ -92,7 +103,7 @@ node scripts/stamp.js
 
 脚本按依赖顺序给资源引用加上内容哈希 `?v=<哈希>`，`node --test` 会在引用过期时失败。浏览器重新验证并取得新 HTML 后，会按新的版本号下载脚本和样式。Cloudflare Pages 默认以 `max-age=0, must-revalidate` 提供 HTML。自定义域名的缓存规则可能覆盖默认值，生产域名应让浏览器遵守源站 HTML 缓存头。
 
-也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改国内 IPv6 的 JSONP 回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。JavaScript 和 CSS 以 `no-cache` 提供。
+也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改国内 IPv6 的 JSONP 回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。JavaScript 和 CSS 带版本号，以 `immutable` 长期缓存。
 
 ## 端点巡检
 

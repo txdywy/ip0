@@ -103,3 +103,22 @@ test("the inline loading screen is allowed by CSP and fits the first round trip"
 test("app.js tells the loading screen when the page is ready", () => {
   assert.match(read("app.js"), /dispatchEvent\(new Event\("ip0:ready"\)\)/);
 });
+
+test("versioned files are cached for good and the offline copy stays fresh", () => {
+  const html = read("index.html");
+  const block = (path) => headers.match(new RegExp(`^${path.replace(/[.*]/g, "\\$&")}\n((?:  .+\n?)+)`, "m"))[1];
+  for (const name of ["style.css", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "app.js"]) {
+    assert.match(html + read("app.js") + read("endpoints.js"), new RegExp(`\\./${name.replace(/[.]/g, "\\.")}\\?v=[0-9a-f]{10}`), `${name} must stay versioned`);
+    assert.match(block(`/${name}`), /Cache-Control: public, max-age=31536000, immutable/);
+  }
+  assert.match(block("/sw.js"), /Cache-Control: no-cache/);
+  assert.match(block("/*"), /Strict-Transport-Security: max-age=\d+/);
+});
+
+test("the offline copy is registered only after the checks and never touches other sites", () => {
+  const app = read("app.js");
+  assert.match(app, /addEventListener\("ip0:measurements-done", \(\) => \{\n\s+navigator\.serviceWorker\.register\("\/sw\.js"\)/);
+  const worker = read("sw.js");
+  assert.match(worker, /if \(url\.origin !== self\.location\.origin\) return;/);
+  assert.doesNotMatch(worker, /clients\.claim/);
+});
