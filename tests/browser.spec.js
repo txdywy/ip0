@@ -6,7 +6,7 @@ const publicDir = new URL("../public/", import.meta.url);
 const files = new Map([
   ["/", "index.html"],
   ["/probe/", "probe/index.html"],
-  ...["app.js", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "style.css", "favicon.svg", "fonts/TwemojiCountryFlags.woff2"]
+  ...["app.js", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "style.css", "favicon.svg", "sw.js", "fonts/TwemojiCountryFlags.woff2"]
     .map((file) => ["/" + file, file]),
 ]);
 const types = {
@@ -303,4 +303,24 @@ test("still loads the stylesheet if the inline loading script is blocked", async
   await mainDone(page);
   await expect(page.locator("h1")).toBeVisible();
   await expect(page.locator(".hero")).toHaveCSS("background-color", /rgb\((16, 27, 36|8, 16, 22)\)/);
+});
+
+test.describe("repeat visits", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("paints a repeat visit from the cached page without the network", async ({ context, page }) => {
+    await useFixtures(context);
+    await open(page);
+    await mainDone(page);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await expect.poll(() => page.evaluate(async () => {
+      const cache = await caches.open("ip0-shell");
+      const keys = (await cache.keys()).map((request) => new URL(request.url));
+      return keys.some((url) => url.pathname === "/") && keys.filter((url) => url.searchParams.has("v")).length === 6;
+    })).toBe(true);
+    await context.setOffline(true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("h1")).toBeVisible();
+    await expect(page.locator("#boot")).toHaveCount(0);
+  });
 });

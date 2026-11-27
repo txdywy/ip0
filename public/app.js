@@ -775,3 +775,11 @@ if (preloadedStyle && !document.querySelector(`link[rel="stylesheet"][href="${pr
   document.head.append(sheet);
 }
 document.dispatchEvent(new Event("ip0:ready"));
+
+// Once the checks finish, keep a copy of the page so the next visit paints without waiting for the network.
+// Registering after the checks keeps the extra downloads out of the measured latencies.
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  document.addEventListener("ip0:measurements-done", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  }, { once: true });
+}
