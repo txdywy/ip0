@@ -13,7 +13,7 @@
 | 更多检测 · WebRTC | STUN `stun.cloudflare.com:3478`，备用 `stun.l.google.com:19302` | 同左 |
 | 更多检测 · Cloudflare | `1.1.1.1/cdn-cgi/trace`，备用 `1.0.0.1`，最后退到 `ipv4.cloudflare-dns.com` | `[2606:4700:4700::1111]/cdn-cgi/trace`，备用 `[2606:4700:4700::1001]`，最后退到 `ipv6.cloudflare-dns.com` |
 
-“更多检测”是第二个折叠面板，AWS 和 Cloudflare 各一张卡片，卡内分 IPv4、IPv6 两行。它与主检测同时开始，各自显示完成状态。AWS 使用的 `checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是双栈端点。双栈端点回显 IPv4 时，IPv6 行标为“IPv6 未验证”。
+“更多检测”是第二个折叠面板，AWS、Cloudflare 和 WebRTC 各一张卡片，卡内分 IPv4、IPv6 两行。它与主检测同时开始，各自显示完成状态。AWS 使用的 `checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是双栈端点。双栈端点回显 IPv4 时，IPv6 行标为“IPv6 未验证”。
 
 Cloudflare 优先按 IP 地址访问公共 DNS 的 trace 页面。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。CSP 的来源语法无法写 IPv6 字面量，四个 IP 地址由 `/probe/` 的沙盒 iframe 请求。iframe 只访问允许列表中的 trace 地址，按主页面的指令逐次测速。iframe 有 5 秒就绪时间，请求超时从就绪后开始计时。两个 IP 都失败后才尝试同地址族的域名，并在行内标注。Cloudflare 行还显示接入节点、WARP 和 Zero Trust 网关状态。
 
@@ -21,8 +21,8 @@ Cloudflare 优先按 IP 地址访问公共 DNS 的 trace 页面。按 IP 地址�
 
 ### 探测流程
 
-- 主区域六行和“更多检测”四行并行检测，每行只接受对应地址族的结果。
-- 每行先请求主端点。当前端点失败或 2.5 秒未响应时尝试下一个，最先取得有效回显的结果生效。单次请求超时为 10 秒，归属地查询使用相同超时。Cloudflare 域名备用端点会等待前两个 IP 端点都失败。
+- 主检测和“更多检测”各有六行，并行运行。每行只接受对应地址族的结果。
+- 每行先请求主端点。当前端点失败或 2.5 秒未响应时尝试下一个，最先取得有效回显的结果生效。HTTP 请求与归属地查询超时为 10 秒，STUN 超时为 5 秒。Cloudflare 域名备用端点会等待前两个 IP 端点都失败。
 - `dns.google` 和 `myip.ipip.net` 同时有 A 和 AAAA 记录。同一轮检测共用双栈请求，回显计入匹配的地址族。两行都已取得结果时，会取消仍在等待的共享请求。
 - 行内标明使用的备用端点及此前尝试的状态。网络失败会附上耗时。
 - 每张卡片的重试按钮只重新检测当前卡片。顶部“重新检测”在主区域完成后恢复可用，“更多检测”仍在运行时会继续原来的请求。
@@ -51,11 +51,11 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 分流诊断与 WebRTC
 
-页面顶部根据各栏 IPv4 结果自动给出诊断（`lib.js` 的 `diagnose()`）：比较国内与海外出口判断分流是否生效、是否全局代理或未用代理，再说明 Google、AWS、Cloudflare 与哪个出口一致，以及 WebRTC 是否泄露国内出口。窄屏下诊断区上方还有国内、海外、Google 三栏 IPv4 的概览，点击可跳到对应卡片。
+IPv4 卡片下方的“分流诊断”比较探测端点回显的地址，并列出落在 Google DNS 回显网段内的已测出口。窄屏下可点击页首的概览跳到对应卡片。
 
-WebRTC 栏用 `RTCPeerConnection` 向 STUN 服务器收集 srflx 候选，即浏览器经 UDP 暴露的公网地址。拿到本行地址族的地址后立即结束，单个 STUN 服务器最多等 5 秒。CSP 的 `connect-src` 不约束 WebRTC。
+WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，卡片显示每个地址族首个匹配的地址。诊断将这项观测与同地址族的网页出口比较，无法取得回显时显示“未验证”。
 
-“复制结果”把全部行、归属地、耗时和诊断整理成纯文本，复制按钮约 1.6 秒后恢复原文字。
+“复制结果”把当前各行的状态、归属地、耗时、失败原因和诊断整理成纯文本。剪贴板不可用时，整页报告和单项地址都会提供已选中的文本。
 
 ### 首屏加载画面
 
@@ -107,7 +107,7 @@ node scripts/stamp.js
 
 ## 端点巡检
 
-`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、跨域许可头和回显能否解析出 IP。只有 IPv6 的端点、IPv6 字面量和 STUN 在 CI 中跳过。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
+`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。只有 IPv6 的端点、IPv6 字面量和 STUN 在 CI 中跳过。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
 
 ## 测试
 
