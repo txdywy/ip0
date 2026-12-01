@@ -411,6 +411,7 @@ test("updates the IPv6 count when its retry finishes before an IPv4 retry", asyn
   } finally {
     release.resolve();
   }
+});
 
 test("shows the loading screen with real progress before styles and scripts arrive", async ({ context, page }) => {
   await useFixtures(context);
