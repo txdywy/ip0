@@ -95,29 +95,35 @@ test("readStun keeps the row's address family", () => {
   assert.throws(() => readStun("IPv4")([]), /UDP/);
 });
 
-test("diagnose explains how traffic is split", () => {
-  const row = (ip, code = "", extra = {}) => ({ state: "success", result: getAddress(ip), code, ...extra });
+test("diagnose compares observed exits and reports WebRTC by address family", () => {
+  const row = (ip, extra = {}) => ({ state: "success", result: getAddress(ip), ...extra });
+  const domestic = row("45.76.10.21");
+  const overseas = row("45.76.10.20");
+  const error = { state: "error" };
   const split = diagnose({
-    domestic: row("114.88.12.34", "CN"),
-    overseas: row("45.76.10.20", "JP"),
-    google: row("45.76.10.0/24", "", { literal: true }),
-    aws: row("45.76.10.20"),
-    cloudflare: row("114.88.12.34"),
-    webrtc: row("114.88.12.34"),
+    domestic,
+    overseas,
+    google: row("45.76.10.0/24", { literalHost: "8.8.4.4" }),
+    aws: overseas,
+    webrtc: domestic,
   });
-  assert.deepEqual(split.map((line) => line.tone), ["ok", "ok", "ok", "info", "warn"]);
-  assert.match(split[0].text, /分流生效/);
-  assert.match(split[1].text, /8\.8\.8\.8/);
-  assert.match(split[4].text, /泄露了国内出口/);
+  assert.match(split[0].text, /不同出口/);
+  assert.match(split[1].text, /国内、海外出口落在 Google DNS 回显网段内.*8\.8\.4\.4/);
+  assert.match(split[2].text, /AWS 与海外检测使用同一个出口/);
+  assert.match(split[3].text, /与国内检测出口一致/);
+  assert.equal(split[3].tone, "warn");
 
-  const global = diagnose({ domestic: row("45.76.10.20", "JP"), overseas: row("45.76.10.20", "JP"), webrtc: { state: "error" } });
-  assert.match(global[0].text, /全局代理/);
-  assert.equal(global.at(-1).tone, "ok");
+  const ipv6 = row("2606:4700::1");
+  const unverified = diagnose({ domestic: overseas, overseas, webrtc: error }, { webrtc: ipv6 });
+  assert.match(unverified[0].text, /同一个出口/);
+  assert.deepEqual(unverified.slice(1), [
+    { tone: "info", text: "WebRTC IPv4 未验证：未取得 STUN 回显" },
+    { tone: "info", text: "WebRTC IPv6 STUN 回显 2606:4700::1" },
+  ]);
 
-  const direct = diagnose({ domestic: row("114.88.12.34", "CN"), overseas: row("114.88.12.34", "CN"), google: { state: "error" } });
-  assert.match(direct[0].text, /没有使用代理/);
-  assert.match(direct[1].text, /可能无法访问 Google/);
-
+  const direct = diagnose({ domestic, overseas: domestic, webrtc: domestic });
+  assert.match(direct[1].text, /与国内、海外检测出口一致/);
+  assert.match(diagnose({ domestic, overseas: error, google: row("8.8.8.0/24") })[1].text,
+    /^国内出口未落在 Google DNS 回显网段内$/);
   assert.match(diagnose({ domestic: { state: "loading" } })[0].text, /正在检测/);
-  assert.match(diagnose({ domestic: { state: "error" }, overseas: row("45.76.10.20", "JP") })[0].text, /国内出口未测到/);
 });

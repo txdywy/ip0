@@ -228,69 +228,61 @@ export function readStun(family) {
   };
 }
 
-// Plain-language reading of the IPv4 rows. Each input is
-// { state: "loading" | "success" | "error", result, code, literal } keyed by group.
-// Returns [{ tone: "ok" | "warn" | "info", text }], most important first.
-export function diagnose(rows) {
+// Compare observed IPv4 exits, plus WebRTC against the HTTP exits of each family.
+export function diagnose(rows, ipv6 = {}) {
   const ok = (group) => rows[group]?.state === "success" && rows[group].result;
-  const loading = (group) => !rows[group] || rows[group].state === "loading";
-  const same = (a, b) => {
-    if (!ok(a) || !ok(b)) return false;
-    const [x, y] = [rows[a].result, rows[b].result];
-    if (x.prefix !== undefined) return contains(x, y);
-    if (y.prefix !== undefined) return contains(y, x);
-    return x.ip === y.ip;
-  };
+  const pending = (group) => !rows[group]?.state || rows[group].state === "loading";
   const lines = [];
-  const { domestic, overseas } = rows;
 
   if (ok("domestic") && ok("overseas")) {
-    const abroad = overseas.code && overseas.code !== "CN";
-    if (same("domestic", "overseas")) {
-      lines.push(abroad
-        ? { tone: "warn", text: "国内和海外网站都走同一个海外出口：全局代理，国内网站也在绕路" }
-        : { tone: "info", text: "国内和海外网站都走同一个出口：没有使用代理，或代理没有接管海外流量" });
-    } else if (domestic.code === "CN" && abroad) {
-      lines.push({ tone: "ok", text: "分流生效：国内网站直连，海外网站走代理" });
-    } else {
-      lines.push({ tone: "info", text: "国内和海外网站使用不同出口" });
-    }
-  } else if (loading("domestic") || loading("overseas")) {
+    const same = ok("domestic").ip === ok("overseas").ip;
+    lines.push({ tone: "info", text: same ? "国内和海外检测使用同一个出口" : "国内和海外检测使用不同出口" });
+  } else if (pending("domestic") || pending("overseas")) {
     lines.push({ tone: "info", text: "正在检测国内和海外出口…" });
   } else {
     lines.push({ tone: "warn", text: `${ok("domestic") ? "海外" : ok("overseas") ? "国内" : "国内和海外"}出口未测到，暂时无法判断分流` });
   }
 
-  if (ok("google")) {
-    const via = rows.google.literal ? "（经 8.8.8.8 按 IP 测得，可能与访问 google.com 不同）" : "";
-    if (same("google", "overseas")) lines.push({ tone: "ok", text: `Google 与海外网站同一出口${via}` });
-    else if (same("google", "domestic")) lines.push({ tone: "warn", text: `Google 走了国内出口，可能无法访问 Google${via}` });
-    else if (ok("domestic") || ok("overseas")) lines.push({ tone: "info", text: `Google 走单独的出口，与国内、海外都不同${via}` });
+  const google = ok("google");
+  if (google) {
+    const via = rows.google.literalHost ? `（经 ${rows.google.literalHost} 按 IP 测得）` : "";
+    const peers = [["国内", ok("domestic")], ["海外", ok("overseas")]].filter(([, result]) => result);
+    const matches = peers.filter(([, result]) => contains(google, result)).map(([label]) => label);
+    if (matches.length) {
+      lines.push({ tone: "info", text: `${matches.join("、")}出口落在 Google DNS 回显网段内${via}` });
+    } else if (peers.length) {
+      lines.push({ tone: "info", text: `${peers.map(([label]) => label).join("、")}出口未落在 Google DNS 回显网段内${via}` });
+    }
   } else if (rows.google?.state === "error") {
-    lines.push({ tone: "warn", text: "Google 未测到，可能无法访问 Google" });
+    lines.push({ tone: "info", text: "未取得 Google DNS 回显网段" });
   }
 
-  const groupsBy = { overseas: [], domestic: [], other: [] };
   for (const [group, label] of [["aws", "AWS"], ["cloudflare", "Cloudflare"]]) {
     if (!ok(group)) continue;
-    if (same(group, "overseas")) groupsBy.overseas.push(label);
-    else if (same(group, "domestic")) groupsBy.domestic.push(label);
-    else if (ok("overseas") || ok("domestic")) groupsBy.other.push(label);
-  }
-  if (groupsBy.overseas.length) lines.push({ tone: "ok", text: `${groupsBy.overseas.join("、")} 与海外网站同一出口` });
-  if (groupsBy.domestic.length) lines.push({ tone: "info", text: `${groupsBy.domestic.join("、")} 走国内出口` });
-  if (groupsBy.other.length) lines.push({ tone: "info", text: `${groupsBy.other.join("、")} 走单独的出口` });
-
-  if (ok("webrtc")) {
-    if (same("webrtc", "overseas") && !same("webrtc", "domestic")) {
-      lines.push({ tone: "ok", text: "WebRTC 未泄露：UDP 也走了海外出口" });
-    } else if (same("webrtc", "domestic") && ok("overseas") && !same("domestic", "overseas")) {
-      lines.push({ tone: "warn", text: "WebRTC 泄露了国内出口 IP：UDP 没有走代理" });
-    } else if (ok("overseas") || ok("domestic")) {
-      lines.push({ tone: "info", text: `WebRTC 经 UDP 暴露的 IP 为 ${rows.webrtc.result.ip}，与网页出口不同` });
+    const ip = ok(group).ip;
+    const matches = [["国内", ok("domestic")], ["海外", ok("overseas")]]
+      .filter(([, result]) => result?.ip === ip)
+      .map(([name]) => name);
+    if (matches.length) {
+      lines.push({ tone: "info", text: `${label} 与${matches.join("、")}检测使用同一个出口` });
+    } else if (ok("domestic") && ok("overseas")) {
+      lines.push({ tone: "info", text: `${label} 与国内、海外检测使用不同出口` });
     }
-  } else if (rows.webrtc?.state === "error") {
-    lines.push({ tone: "ok", text: "WebRTC 没有拿到公网 IP，不会经 UDP 泄露" });
+  }
+
+  for (const [family, familyRows] of [["IPv4", rows], ["IPv6", ipv6]]) {
+    const { webrtc, domestic, overseas } = familyRows;
+    if (webrtc?.state === "error") {
+      lines.push({ tone: "info", text: `WebRTC ${family} 未验证：未取得 STUN 回显` });
+    } else if (webrtc?.state === "success") {
+      const { ip } = webrtc.result;
+      const matches = [["国内", domestic], ["海外", overseas]]
+        .filter(([, row]) => row?.state === "success" && row.result.ip === ip)
+        .map(([label]) => label);
+      const domesticOnly = matches.length === 1 && matches[0] === "国内" && overseas?.state === "success";
+      const comparison = matches.length ? `，与${matches.join("、")}检测出口一致` : "";
+      lines.push({ tone: domesticOnly ? "warn" : "info", text: `WebRTC ${family} STUN 回显 ${ip}${comparison}` });
+    }
   }
   return lines;
 }

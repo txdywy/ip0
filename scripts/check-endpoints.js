@@ -14,15 +14,16 @@ const timeoutMs = 15000;
 
 async function fetchFor(provider) {
   const url = provider.request === "jsonp" ? `${provider.url}?callback=receiveProbe` : provider.url;
+  const requestOrigin = provider.request === "frame" ? "null" : origin;
   const response = await fetch(url, {
-    headers: { Origin: origin, "User-Agent": "ip0-endpoint-check" },
+    headers: { Origin: requestOrigin, "User-Agent": "ip0-endpoint-check" },
     redirect: "manual",
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   if (provider.request !== "jsonp") {
     const allowed = response.headers.get("access-control-allow-origin");
-    if (allowed !== "*" && allowed !== origin) throw new Error(`缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`);
+    if (allowed !== "*" && allowed !== requestOrigin) throw new Error(`缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`);
   }
   if (provider.request === "bytes") return new Uint8Array(await response.arrayBuffer());
   if (["text", "frame", "jsonp"].includes(provider.request)) return response.text();
@@ -37,6 +38,9 @@ async function check(provider) {
   const { ip } = provider.read(data);
   const address = getAddress(ip);
   if (!address) throw new Error(`回显中没有有效 IP：${String(ip).slice(0, 60)}`);
+  if (provider.stack !== "dual" && provider.stack !== address.family) {
+    throw new Error(`预期 ${provider.stack}，实际回显 ${address.family}`);
+  }
   return { state: "ok", note: address.ip };
 }
 

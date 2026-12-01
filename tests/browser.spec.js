@@ -243,11 +243,14 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
   await open(page);
   await mainDone(page);
   const lines = page.locator("#verdict-lines li");
-  await expect(lines.first()).toHaveText("国内和海外网站使用不同出口");
+  await expect(lines.first()).toHaveText("国内和海外检测使用不同出口");
   // The fixture's domestic IP 45.76.10.20 lies inside Google's 45.76.10.0/24.
-  await expect(lines.filter({ hasText: "Google" })).toHaveText("Google 走了国内出口，可能无法访问 Google");
+  await expect(lines.filter({ hasText: "Google" })).toHaveText("国内出口落在 Google DNS 回显网段内");
   await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
-  await expect(lines.filter({ hasText: "WebRTC" })).toHaveText("WebRTC 没有拿到公网 IP，不会经 UDP 泄露");
+  await expect(lines.filter({ hasText: "WebRTC" })).toHaveText([
+    "WebRTC IPv4 未验证：未取得 STUN 回显",
+    "WebRTC IPv6 未验证：未取得 STUN 回显",
+  ]);
   await expect(page.locator('#glance a[href="#overseas"] .glance-ip')).toHaveText("8.8.4.4");
 
   await page.locator("#copy-all").click();
@@ -258,6 +261,156 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
   expect(report).toContain("【诊断】");
   await expect(page.locator("#copy-all")).toHaveText("复制结果", { timeout: 3000 });
 });
+
+
+test("reports the observed IPv6 STUN result and offers manual copying", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("denied"); } } });
+    window.RTCPeerConnection = class extends EventTarget {
+      close() {}
+      createDataChannel() {}
+      async createOffer() {}
+      async setLocalDescription() {
+        this.dispatchEvent(Object.assign(new Event("icecandidate"), {
+          candidate: { type: "srflx", address: "2001:db8::2" },
+        }));
+        this.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: null }));
+      }
+    };
+  });
+  await open(page);
+  const lines = page.locator("#verdict-lines li");
+  await expect(lines.filter({ hasText: "WebRTC" })).toHaveText([
+    "WebRTC IPv4 未验证：未取得 STUN 回显",
+    "WebRTC IPv6 STUN 回显 2001:db8::2，与海外检测出口一致",
+  ]);
+  await page.locator("#copy-all").click();
+  const report = page.getByRole("textbox", { name: "检测报告" });
+  await expect(report).toBeFocused();
+  await expect(report).toHaveValue(/WebRTC IPv6 STUN 回显 2001:db8::2/);
+});
+
+test("backs off a rate-limited location provider until Retry-After expires", async ({ context, page }) => {
+  const hits = await useFixtures(context, ({ hostname, pathname }) => {
+    if (hostname !== "ipwho.is" || pathname !== "/8.8.4.4") return;
+    return { status: 429, body: "", headers: {
+      "access-control-allow-origin": "*",
+      "access-control-expose-headers": "retry-after",
+      "retry-after": "120",
+    } };
+  });
+  const now = new Date("2026-11-23T00:00:00Z");
+  await page.clock.setFixedTime(now);
+  await open(page);
+  const retry = page.locator("#overseas .retry");
+  const geo = page.locator("#overseas [data-geo-text]");
+  await expect(geo).toHaveText("归属地查询失败");
+  await retry.click();
+  await expect(geo).toHaveText("归属地查询失败");
+  expect(hits("ipwho.is/8.8.4.4")).toBe(1);
+  await page.clock.setFixedTime(new Date(now.getTime() + 121_000));
+  await retry.click();
+  await expect.poll(() => hits("ipwho.is/8.8.4.4")).toBe(2);
+});
+
+test("keeps the summary pending until concurrent main card retries finish", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await useFixtures(context, async ({ hostname }, count) => {
+    if (hostname === "uapis.cn" && count === 2) {
+      started.resolve();
+      await release.promise;
+    }
+  });
+  await open(page);
+  await mainDone(page);
+  const domestic = page.locator("#domestic .retry");
+  const overseas = page.locator("#overseas .retry");
+  const summary = page.locator("#summary");
+  try {
+    await domestic.click();
+    await started.promise;
+    await overseas.click();
+    await expect(overseas).toBeEnabled();
+    await expect(domestic).toBeDisabled();
+    await expect(summary).toHaveText("正在重新检测…");
+  } finally {
+    release.resolve();
+  }
+  await expect(summary).toContainText("重新检测完成 · IPv4 已取得 3 / 3");
+});
+
+test("selects an individual address for manual copying and clears it on retry", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await open(page);
+  await mainDone(page);
+
+  await page.getByRole("button", { name: "复制国内 IPv4" }).click();
+  const field = page.getByRole("textbox", { name: "国内 IPv4 手动复制" });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("45.76.10.20");
+  expect(await field.evaluate((input) => input.value.slice(input.selectionStart, input.selectionEnd))).toBe("45.76.10.20");
+  await expect(page.locator("#copy-feedback")).toContainText("已选中文本");
+
+  await page.locator("#domestic .retry").click();
+  await expect(field).toBeHidden();
+  await expect(page.locator("#domestic [data-copy]")).toHaveText("复制");
+});
+
+test("reports the current check status and the reasons for unavailable results", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  await useFixtures(context, async ({ hostname }) => {
+    if (hostname === "checkip.amazonaws.com") await release.promise;
+  });
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await open(page);
+  await mainDone(page);
+
+  const copy = page.locator("#copy-all");
+  const report = page.getByRole("textbox", { name: "检测报告" });
+  try {
+    await copy.click();
+    await expect(report).toHaveValue(/检测仍在进行/);
+    await expect(report).toHaveValue(/AWS IPv4：检测中/);
+  } finally {
+    release.resolve();
+  }
+
+  await expect(page.locator("#extra-count")).toHaveAttribute("data-state", "partial");
+  await copy.click();
+  await expect(report).not.toHaveValue(/检测仍在进行/);
+  await expect(report).toHaveValue(/AWS IPv6：IPv6 未验证\s+checkip.global.api.aws（连接走了 IPv4）/);
+  await expect(report).toHaveValue(/WebRTC IPv6：未验证/);
+
+  await page.locator("#refresh").click();
+  await expect(report).toBeHidden();
+});
+
+test("updates the IPv6 count when its retry finishes before an IPv4 retry", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  await useFixtures(context, async ({ hostname }, count) => {
+    if (hostname === "uapis.cn" && count === 2) await release.promise;
+  });
+  await open(page);
+  await mainDone(page);
+  await page.locator("#ipv6-panel summary").click();
+
+  try {
+    await page.locator("#domestic .retry").click();
+    const retry = page.locator("#overseas-v6 .retry");
+    await retry.click();
+    await expect(retry).toBeEnabled();
+    await expect(page.locator("#ipv6-count")).toHaveText("3 / 3 已取得");
+    await expect(page.locator("#summary")).toHaveText("正在重新检测…");
+  } finally {
+    release.resolve();
+  }
 
 test("shows the loading screen with real progress before styles and scripts arrive", async ({ context, page }) => {
   await useFixtures(context);
