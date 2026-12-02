@@ -11,13 +11,13 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./style.css?v=1d34d74ff8" as="style">
-  <link rel="modulepreload" href="./lib.js?v=187c577f39">
-  <link rel="modulepreload" href="./endpoints.js?v=da005f8e8b">
+  <link rel="preload" href="./style.css?v=5f38e21ccd" as="style">
+  <link rel="modulepreload" href="./lib.js?v=227e9cd80e">
+  <link rel="modulepreload" href="./endpoints.js?v=ab07d2789a">
   <link rel="modulepreload" href="./probe-runner.js?v=199d9d99fb">
   <script defer src="./analytics.js?v=8b0b225297"></script>
-  <script type="module" src="./app.js?v=efb92bfd40"></script>
-  <noscript><link rel="stylesheet" href="./style.css?v=1d34d74ff8"></noscript>
+  <script type="module" src="./app.js?v=2f9c3efedc"></script>
+  <noscript><link rel="stylesheet" href="./style.css?v=5f38e21ccd"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -60,6 +60,24 @@
     }
   </style>
   <script>
+    // 提前探测：HTML 一到就发出各行主端点的请求，不等模块脚本下载执行；app.js 加载后直接接手结果。
+    // 列表须与 endpoints.js 中各行第一个 json/text 端点一致（tests/config.test.js 会检查）。
+    window.ip0Early = new Map([
+      "https://uapis.cn/api/v1/network/myip",
+      "https://api.ipify.org/?format=json",
+      "https://api6.ipify.org/?format=json",
+      "https://dns.google/resolve?name=o-o.myaddr.l.google.com&type=TXT",
+      "https://checkip.amazonaws.com/",
+      "https://checkip.global.api.aws/",
+    ].map((url) => {
+      const started = performance.now();
+      const elapsed = () => Math.round(performance.now() - started);
+      const promise = fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" })
+        .then(async (response) => ({ ok: response.ok, status: response.status, body: await response.text(), ms: elapsed() }))
+        .catch(() => ({ error: true, ms: elapsed() }));
+      return [url, { started, promise }];
+    }));
+
     // 首屏加载画面：内联在 HTML 里，先于样式和脚本显示，进度只随真实加载步骤前进。
     (() => {
       const root = document.documentElement;

@@ -441,6 +441,29 @@ test("offers a reload when a page file fails to load", async ({ context, page })
   await expect(page.locator("#boot-reload")).toBeVisible();
 });
 
+test("sends each row's first request before the app module arrives and reuses it", async ({ context, page }) => {
+  const hits = await useFixtures(context);
+  const order = [];
+  context.on("request", (request) => {
+    const { hostname, pathname } = new URL(request.url());
+    if (hostname === "uapis.cn") order.push("uapis");
+    if (pathname === "/app.js") order.push("app-requested");
+  });
+  // Registered after the fixtures, so it runs first: hold app.js back to show the early start.
+  await context.route("**/app.js*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    order.push("app-served");
+    await route.fallback();
+  });
+  await open(page);
+  await mainDone(page);
+  expect(order.indexOf("uapis")).toBeGreaterThanOrEqual(0);
+  expect(order.indexOf("uapis")).toBeLessThan(order.indexOf("app-served"));
+  expect(hits("uapis.cn/api/v1/network/myip")).toBe(1);
+  expect(hits("api.ipify.org/")).toBe(2);
+  await expect(page.locator("#overseas [data-ip]")).toHaveText("8.8.4.4");
+});
+
 test("still loads the stylesheet if the inline loading script is blocked", async ({ context, page }) => {
   await useFixtures(context);
   const html = await readFile(new URL("index.html", publicDir), "utf8");

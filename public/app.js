@@ -1,5 +1,5 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=da005f8e8b";
-import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=187c577f39";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=ab07d2789a";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=227e9cd80e";
 import { createProbeRunner } from "./probe-runner.js?v=199d9d99fb";
 
 const timeoutMs = 10000;
@@ -235,8 +235,50 @@ function setSource(source, provider) {
 }
 
 // One request with its own timeout. `signal` cancels it early when another endpoint won.
+// The inline script in index.html sends the first request of each row as soon as the
+// HTML arrives (window.ip0Early: url → { started, promise }). The first run takes those
+// answers instead of waiting for this module to load; later runs fetch afresh.
+const early = window.ip0Early instanceof Map ? window.ip0Early : new Map();
+function takeEarly(provider) {
+  if (!["json", "text", undefined].includes(provider.request)) return null;
+  const entry = early.get(provider.url);
+  early.delete(provider.url);
+  return entry ?? null;
+}
+
+async function useEarly(provider, { started, promise }, signal) {
+  let timer;
+  let onAbort;
+  try {
+    const outcome = await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("请求超时")), Math.max(0, timeoutMs - (performance.now() - started)));
+      }),
+      new Promise((_, reject) => {
+        onAbort = () => reject(new Error("已取消"));
+        signal?.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+    if (outcome.error) throw new Error(`网络或跨域请求失败（${(outcome.ms / 1000).toFixed(1)} s）`);
+    if (!outcome.ok) throw new Error(`HTTP ${outcome.status}`);
+    let data;
+    try {
+      data = provider.request === "text" ? outcome.body : JSON.parse(outcome.body);
+    } catch {
+      throw new Error("回显格式异常");
+    }
+    return { data, ms: outcome.ms };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
 async function request(provider, signal) {
   if (signal?.aborted) throw signal.reason;
+  const prefetched = takeEarly(provider);
+  if (prefetched) return useEarly(provider, prefetched, signal);
   if (provider.request === "frame") return requestFrame(provider.url, signal);
   if (provider.request === "stun") {
     const started = performance.now();
@@ -447,6 +489,23 @@ function fallbackNotes(outcome, providers) {
 
 let activeProbes = 0;
 
+// One timer refreshes every running row's elapsed time; per-row 100 ms timers caused
+// hundreds of style recalculations on slow phones.
+const tickers = new Set();
+let tickTimer = null;
+function startTicker(tick) {
+  tickers.add(tick);
+  tick();
+  tickTimer ??= setInterval(() => tickers.forEach((each) => each()), 250);
+}
+function stopTicker(tick) {
+  tickers.delete(tick);
+  if (!tickers.size && tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
 async function testProbe(probe, race, onDone) {
   const { row, group, providers } = probe;
   const card = row.closest(".card");
@@ -482,7 +541,7 @@ async function testProbe(probe, race, onDone) {
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     setStatus(status, `${label}检测中 ${seconds} s`, "loading");
   };
-  const ticker = setInterval(tick, 100);
+  startTicker(tick);
   let measurement;
 
   try {
@@ -491,7 +550,7 @@ async function testProbe(probe, race, onDone) {
       label = index ? `备用 ${index}/${providers.length - 1} · ` : "";
       tick();
     });
-    clearInterval(ticker);
+    stopTicker(tick);
     const kind = group === "google" ? "网段" : " IP";
 
     if (!outcome.result) {
@@ -531,7 +590,7 @@ async function testProbe(probe, race, onDone) {
     });
     return true;
   } finally {
-    clearInterval(ticker);
+    stopTicker(tick);
     if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
     void Promise.resolve(measurement).finally(() => {
       if (probe.sampling === sampling) probe.sampling = null;
@@ -837,6 +896,27 @@ copyAll.addEventListener("click", () => {
   void copyText(copyAll, reportText(), copyReport);
 });
 clearLegacyGeoStorage();
+// Apple and Android draw flag emoji natively; elsewhere (mostly Windows) the 78 KB
+// Twemoji flag font is enabled. A flag drawn in colour has strongly red pixels for 🇨🇳.
+function needsFlagFont() {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 20;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.font = "16px sans-serif";
+    context.textBaseline = "top";
+    context.fillText("\u{1F1E8}\u{1F1F3}", 0, 0);
+    const pixels = context.getImageData(0, 0, 20, 20).data;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if (pixels[index] > 180 && pixels[index + 1] < 90 && pixels[index + 2] < 90) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+if (needsFlagFont()) document.documentElement.classList.add("flag-font");
+
 refresh.addEventListener("click", runChecks);
 runChecks();
 // The inline loading script attaches style.css. If something blocked that script, attach it here.

@@ -107,10 +107,22 @@ export function formatPlace(parts) {
     .join(" ");
 }
 
+// Names the probes and databases return most often, plus spellings Intl.DisplayNames lacks.
+const countryAliases = {
+  中国: "CN", 美国: "US", 日本: "JP", 新加坡: "SG", 韩国: "KR", 德国: "DE", 英国: "GB", 法国: "FR", 加拿大: "CA",
+  香港: "HK", 澳门: "MO", 台湾: "TW", 中国香港: "HK", 中国澳门: "MO", 中国台湾: "TW",
+  China: "CN", "United States": "US", Japan: "JP", Singapore: "SG", "South Korea": "KR", Germany: "DE",
+  "United Kingdom": "GB", France: "FR", Canada: "CA", Netherlands: "NL", Russia: "RU",
+  "Hong Kong": "HK", Macau: "MO", Macao: "MO", Taiwan: "TW", Korea: "KR", "Republic of Korea": "KR",
+};
+
 // Map country names in Chinese or English (e.g. "中国", "United States") to ISO codes.
 let countryNames;
 export function countryCode(name) {
   if (typeof name !== "string" || !name.trim()) return "";
+  // Common names resolve without building the full 26×26 table of display names.
+  const alias = countryAliases[name.trim()];
+  if (alias) return alias;
   if (!countryNames) {
     countryNames = new Map();
     try {
@@ -129,13 +141,8 @@ export function countryCode(name) {
         }
       }
     } catch {
-      // Older browsers without Intl.DisplayNames only get the aliases below.
+      // Older browsers without Intl.DisplayNames only get the aliases.
     }
-    const aliases = {
-      中国: "CN", 美国: "US", 香港: "HK", 澳门: "MO", 台湾: "TW",
-      "Hong Kong": "HK", Macau: "MO", Macao: "MO", Korea: "KR", "Republic of Korea": "KR",
-    };
-    for (const [label, code] of Object.entries(aliases)) countryNames.set(label, code);
   }
   return countryNames.get(name.trim()) ?? "";
 }
