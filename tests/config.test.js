@@ -122,3 +122,16 @@ test("the offline copy is registered only after the checks and never touches oth
   assert.match(worker, /if \(url\.origin !== self\.location\.origin\) return;/);
   assert.doesNotMatch(worker, /clients\.claim/);
 });
+
+test("early requests in index.html match each row's first fetchable endpoint", () => {
+  const page = read("index.html");
+  const block = page.match(/window\.ip0Early = new Map\(\[([\s\S]*?)\]\.map/)[1];
+  const inline = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]).sort();
+  const expected = new Set();
+  for (const families of Object.values(probes)) {
+    for (const [first] of Object.values(families)) {
+      if (["json", "text", undefined].includes(first.request)) expected.add(first.url);
+    }
+  }
+  assert.deepEqual(inline, [...expected].sort());
+});

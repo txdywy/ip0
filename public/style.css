@@ -144,8 +144,10 @@ h3 { font-size: 1rem; }
 .geo { margin: .6rem 0 0; color: var(--ink); line-height: 1.55; font-size: .875rem; overflow-wrap: anywhere; }
 .geo[data-loading] [data-geo-text] { color: var(--muted); }
 .geo[data-loading] [data-geo-text]::after { content: "…"; display: inline-block; animation: blink 1s steps(2) infinite; }
-.flag { margin-right: .35rem; font-family: "Twemoji Country Flags", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.2rem; line-height: 1; vertical-align: -.12em; }
+.flag { margin-right: .35rem; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.2rem; line-height: 1; vertical-align: -.12em; }
 .flag:empty { display: none; }
+/* Only systems without native flag emoji load the Twemoji font (see needsFlagFont in app.js). */
+.flag-font .flag { font-family: "Twemoji Country Flags", "Segoe UI Emoji", sans-serif; }
 .geo-source { margin-left: .2rem; padding: .05rem .35rem; border: 1px solid var(--line); border-radius: .25rem; color: var(--muted); font: .75rem / 1.4 var(--mono); }
 .geo-source:empty { display: none; }
 .details { margin: .6rem 0 0; color: var(--muted); line-height: 1.55; font-size: .8125rem; overflow-wrap: anywhere; }

@@ -29,6 +29,9 @@ Cloudflare 优先按 IP 地址访问公共 DNS 的 trace 页面。按 IP 地址�
 - 国内 IPv6 主端点是 JSONP，脚本加载失败时沙盒 iframe 会立即回报。
 - 延迟标签显示首次请求耗时。复测回显与首次一致时，同时显示复测耗时。首次和复测都可能包含 DNS 解析、握手和代理转发。国内 IPv6 主端点和计量端点 `uapis.cn` 只取一次样本。
 
+- 首次检测不等模块脚本：`index.html` 的内联脚本在 HTML 到达时就向各行第一个 JSON/文本端点发出请求（`window.ip0Early`），`app.js` 加载后直接接手这些结果与计时，之后的重试和复测照常请求。内联列表须与 `endpoints.js` 一致，测试会检查。
+- 所有检测中的行共用一个 250 ms 计时器刷新耗时，减少低端手机上的样式重算和布局。
+
 ### Google 网段
 
 “从 Google 测试”查询 `o-o.myaddr.l.google.com` 的 TXT 记录。Google 权威 DNS 回显它从 Google Public DNS 收到的 EDNS 客户端前缀，页面按实际前缀长度显示，常见为 IPv4 /24 和 IPv6 /56。长度为零的前缀表示没有可比较的网段。页面会按国内、海外两栏的当前 IP 更新匹配提示。
@@ -41,7 +44,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 内网、CGNAT、代理 fake-ip 常用地址、文档示例地址等特殊地址直接标注类型。其余地址使用探测端点自带的归属地，或发给免费 IP 数据库 `ipwho.is` 查询，失败时改用 `api.ipapi.is`。Google 栏按网段首地址查询。结果只在当前页面的内存中缓存，最多 64 条、复用 24 小时。打开新版页面时会清理旧版在 `localStorage` 中留下的归属地缓存。
 
-归属地前显示国旗：国家代码取自 ipwho.is，或用浏览器的 `Intl.DisplayNames` 由国家名反查。国旗用站内托管的 Twemoji 国旗字体（`public/fonts/`，来自 country-flag-emoji-polyfill，图形依 CC-BY 4.0 授权，© Twitter），Windows 上也能显示。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
+归属地前显示国旗：国家代码取自 ipwho.is，或用浏览器的 `Intl.DisplayNames` 由国家名反查。系统能原生显示国旗 emoji 时（苹果、安卓等）直接使用；`app.js` 用 canvas 检测到不能显示时（主要是 Windows），才给页面加上 `flag-font` 类，启用站内托管的 Twemoji 国旗字体（`public/fonts/`，约 78 KB，来自 country-flag-emoji-polyfill，图形依 CC-BY 4.0 授权，© Twitter），其余设备不下载这个字体。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
 
 页面跟随系统切换浅色和深色配色，并在系统要求减少动态效果时关闭动画。
 
