@@ -70,8 +70,9 @@ test("latency grades distinguish initial and follow-up samples", () => {
 test("plain-text and Cloudflare trace readers", () => {
   assert.deepEqual(readText(" 203.0.113.7\n"), { ip: "203.0.113.7" });
   const trace = "fl=1\nh=www.cloudflare.com\nip=2001:db8::1\ncolo=HKG\nloc=HK\nwarp=on\ngateway=off\n";
-  assert.deepEqual(readTrace(trace), { ip: "2001:db8::1", extra: ["Cloudflare 节点 HKG", "WARP on", ""] });
+  assert.deepEqual(readTrace(trace), { ip: "2001:db8::1", extra: ["Cloudflare 节点 HKG", "WARP on", "Zero Trust 网关关闭"] });
   assert.equal(readTrace("").ip, undefined);
+  assert.deepEqual(readTrace("warp=off").extra, ["", "WARP 关闭", "Zero Trust 网关未知"]);
 });
 
 test("reserved ranges are named instead of looked up", () => {

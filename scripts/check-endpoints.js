@@ -1,21 +1,34 @@
-// Daily health check for the third-party endpoints the page depends on.
-// For each probe it checks the HTTP status, the CORS header a browser needs,
-// and that the body still parses into an address. Prints a Markdown report and
-// exits 1 when anything that can be checked from here is broken.
-//
-// Skipped: STUN (UDP), IPv6-only hosts and IPv6 literals (CI runners usually
-// lack IPv6). JSONP is checked for a 200 response without CORS.
-
+// Daily third-party endpoint checks. A runner without IPv6/UDP must not report
+// an outage (or a pass) for a path it cannot validate.
+import { randomBytes } from "node:crypto";
+import { createSocket } from "node:dgram";
+import { networkInterfaces } from "node:os";
+import { pathToFileURL } from "node:url";
 import { geoProviders, probes } from "../public/endpoints.js";
 import { getAddress } from "../public/lib.js";
 
 const origin = "https://ip0.hackx64.eu.org";
 const timeoutMs = 15000;
+const stunTimeoutMs = 4000;
+const stunCookie = 0x2112a442;
+const routeErrors = new Set(["ENETUNREACH", "EHOSTUNREACH", "EAFNOSUPPORT", "EADDRNOTAVAIL", "ENETDOWN", "EACCES", "EPERM"]);
+const timeoutErrors = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"]);
 
-async function fetchFor(provider) {
-  const url = provider.request === "jsonp" ? `${provider.url}?callback=receiveProbe` : provider.url;
+function errorHasCode(error, codes) {
+  if (!error) return false;
+  return codes.has(error.code) || errorHasCode(error.cause, codes) || error.errors?.some((item) => errorHasCode(item, codes));
+}
+
+export function runnerHasIPv6(interfaces = networkInterfaces()) {
+  return Object.values(interfaces).flat().some(({ address, family, internal }) =>
+    family === "IPv6" && !internal && /^(?:[23][\da-f]{3}|f[cd][\da-f]{2}):/i.test(address));
+}
+
+async function fetchFor(provider, request) {
+  const url = new URL(provider.url);
+  if (provider.request === "jsonp") url.searchParams.set("callback", "receiveProbe");
   const requestOrigin = provider.request === "frame" ? "null" : origin;
-  const response = await fetch(url, {
+  const response = await request(url.href, {
     headers: { Origin: requestOrigin, "User-Agent": "ip0-endpoint-check" },
     redirect: "manual",
     signal: AbortSignal.timeout(timeoutMs),
@@ -26,59 +39,176 @@ async function fetchFor(provider) {
     if (allowed !== "*" && allowed !== requestOrigin) throw new Error(`缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`);
   }
   if (provider.request === "bytes") return new Uint8Array(await response.arrayBuffer());
-  if (["text", "frame", "jsonp"].includes(provider.request)) return response.text();
+  if (["text", "frame"].includes(provider.request)) return response.text();
+  if (provider.request === "jsonp") {
+    const body = await response.text();
+    const wrapped = body.match(/^\s*(?:\/\*\*\/\s*)?receiveProbe\s*\(([\s\S]*)\)\s*;?\s*$/);
+    if (!wrapped) throw new Error("JSONP 未返回预期回调");
+    try {
+      return JSON.parse(wrapped[1]);
+    } catch {
+      throw new Error("JSONP 回调参数不是有效 JSON");
+    }
+  }
   return response.json();
 }
 
-async function check(provider) {
-  if (provider.request === "stun") return { state: "skip", note: "STUN 走 UDP" };
-  if (provider.stack === "IPv6") return { state: "skip", note: "只有 IPv6" };
-  const data = await fetchFor(provider);
-  if (provider.request === "jsonp") return { state: "ok", note: "JSONP 可访问" };
-  const { ip } = provider.read(data);
-  const address = getAddress(ip);
-  if (!address) throw new Error(`回显中没有有效 IP：${String(ip).slice(0, 60)}`);
-  if (provider.stack !== "dual" && provider.stack !== address.family) {
-    throw new Error(`预期 ${provider.stack}，实际回显 ${address.family}`);
-  }
-  return { state: "ok", note: address.ip };
+export function makeStunRequest(transaction = randomBytes(12)) {
+  const request = Buffer.alloc(20);
+  request.writeUInt16BE(0x0001, 0);
+  request.writeUInt32BE(stunCookie, 4);
+  transaction.copy(request, 8);
+  return request;
 }
 
-const rows = [];
-const seen = new Set();
-for (const [group, families] of Object.entries(probes)) {
-  for (const [family, providers] of Object.entries(families)) {
-    for (const provider of providers) {
-      if (seen.has(provider.url)) continue;
-      seen.add(provider.url);
-      rows.push({ name: `${group} ${family}`, url: provider.url, run: () => check(provider) });
+// RFC 8489: validate the matching Binding response and mapped address family.
+// No need to decode or expose the runner's public address in an issue.
+export function readStunReply(message, request, family) {
+  if (message.length < 20 || message.readUInt32BE(4) !== stunCookie || !message.subarray(8, 20).equals(request.subarray(8, 20))) return false;
+  if (message.readUInt16BE(0) !== 0x0101) throw new Error("STUN 未返回 Binding 成功响应");
+  const length = message.readUInt16BE(2);
+  if (length % 4 || length !== message.length - 20) throw new Error("STUN 响应长度无效");
+  const wanted = family === "IPv6" ? 2 : 1;
+  let mapped = false;
+  for (let offset = 20; offset < message.length;) {
+    const type = message.readUInt16BE(offset);
+    const size = message.readUInt16BE(offset + 2);
+    const value = offset + 4;
+    const next = value + Math.ceil(size / 4) * 4;
+    if (next > message.length) throw new Error("STUN 属性长度无效");
+    if (type === 0x0020 || type === 0x0001) {
+      if (size < 2) throw new Error("STUN 回显地址属性无效");
+      const actual = message[value + 1];
+      if (size !== (actual === 1 ? 8 : actual === 2 ? 20 : 0)) throw new Error("STUN 回显地址属性无效");
+      if (actual === wanted) mapped = true;
     }
+    offset = next;
   }
+  if (!mapped) throw new Error(`STUN 未回显有效 ${family} 地址`);
+  return true;
 }
-for (const provider of geoProviders) {
-  rows.push({
-    name: `归属地 ${provider.host}`,
-    url: provider.url("8.8.8.8"),
-    run: async () => {
-      const data = await fetchFor({ url: provider.url("8.8.8.8") });
-      const { place } = provider.read(data);
-      if (!place.some(Boolean)) throw new Error("没有返回地区信息");
-      return { state: "ok", note: place.filter(Boolean).join(" ") };
-    },
+
+export async function checkStun(provider) {
+  const { hostname, port } = new URL(provider.url.replace(/^stun:/, "stun://"));
+  const payload = makeStunRequest();
+  return new Promise((resolve, reject) => {
+    const socket = createSocket(provider.stack === "IPv6" ? "udp6" : "udp4");
+    const retries = [];
+    let finished = false;
+    const timer = setTimeout(() => finish({ state: "unreachable", note: "UDP 探测超时" }), stunTimeoutMs);
+    function finish(result, error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      retries.forEach(clearTimeout);
+      try { socket.close(); } catch {} // Binding can fail before the socket starts.
+      if (error) reject(error);
+      else resolve(result);
+    }
+    function transportError(error) {
+      // Missing DNS records alone cannot establish the runner has a usable UDP path.
+      if (error.code === "ENOTFOUND" || error.code === "ENODATA") {
+        finish({ state: "unreachable", note: "未解析到对应地址族的主机地址" });
+      } else {
+        finish({ state: "unreachable", note: `UDP 不可达（${error.code ?? "网络错误"}）` });
+      }
+    }
+    socket.on("error", transportError);
+    socket.on("message", (message) => {
+      try {
+        if (readStunReply(message, payload, provider.stack)) finish({ state: "ok", note: `UDP Binding 回显 ${provider.stack}` });
+      } catch (error) {
+        finish(null, error);
+      }
+    });
+    socket.connect(Number(port), hostname.replace(/^\[|\]$/g, ""), () => {
+      if (finished) return;
+      const send = () => {
+        if (!finished) socket.send(payload, (error) => { if (error) transportError(error); });
+      };
+      send();
+      retries.push(setTimeout(send, 500), setTimeout(send, 1500));
+    });
   });
 }
 
-const results = await Promise.all(rows.map(async (row) => {
-  try {
-    return { ...row, ...(await row.run()) };
-  } catch (error) {
-    return { ...row, state: "fail", note: error.name === "TimeoutError" ? "请求超时" : error.message };
+export async function runHealthChecks({
+  request = globalThis.fetch,
+  stun = checkStun,
+  ipv6 = runnerHasIPv6(),
+  probeGroups = probes,
+  geo = geoProviders,
+} = {}) {
+  const rows = [];
+  const seen = new Set();
+  for (const [group, families] of Object.entries(probeGroups)) {
+    for (const [family, providers] of Object.entries(families)) {
+      for (const provider of providers) {
+        // A single HTTP check is sufficient for shared dual-stack endpoints,
+        // but an IPv4 UDP success says nothing about IPv6 (or vice versa).
+        const key = provider.request === "stun" ? `${provider.url} ${family}` : provider.url;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push({ name: `${group} ${provider.stack === "dual" ? "双栈" : family}`, url: provider.url, provider });
+      }
+    }
   }
-}));
+  for (const provider of geo) rows.push({ name: `归属地 ${provider.host}`, url: provider.url("8.8.8.8"), provider, geo: true });
 
-const icon = { ok: "✅", fail: "❌", skip: "⏭️" };
-console.log("| 状态 | 用途 | 端点 | 说明 |\n| --- | --- | --- | --- |");
-for (const row of results) console.log(`| ${icon[row.state]} | ${row.name} | \`${row.url}\` | ${row.note.replace(/\|/g, "\\|")} |`);
-const failed = results.filter((row) => row.state === "fail");
-console.log(`\n${failed.length ? `${failed.length} 个端点异常。` : "全部可检查的端点正常。"}`);
-if (failed.length) process.exitCode = 1;
+  const results = await Promise.all(rows.map(async ({ provider, ...row }) => {
+    const isStun = provider.request === "stun";
+    const family = provider.stack;
+    const details = { ...row, isStun, family };
+    if (family === "IPv6" && !ipv6) return { ...details, state: "unverified", note: "运行器没有可用的 IPv6 接口" };
+    try {
+      if (isStun) return { ...details, ...await stun(provider) };
+      const data = await fetchFor(row.geo ? { url: row.url } : provider, request);
+      if (row.geo) {
+        const { place } = provider.read(data);
+        if (!place.some(Boolean)) throw new Error("没有返回地区信息");
+        return { ...details, state: "ok", note: place.filter(Boolean).join(" ") };
+      }
+      const { ip } = provider.read(data);
+      const address = getAddress(ip);
+      if (!address) throw new Error(`回显中没有有效 IP：${String(ip).slice(0, 60)}`);
+      if (family !== "dual" && family !== address.family) throw new Error(`预期 ${family}，实际回显 ${address.family}`);
+      return { ...details, state: "ok", note: family === "dual" ? `本次实际使用 ${address.family}（未强制另一地址族）` : address.ip };
+    } catch (error) {
+      if (!isStun && family === "IPv6") {
+        if (errorHasCode(error, routeErrors)) return { ...details, state: "unreachable", note: "运行器报告 IPv6 路由不可达" };
+        if (error.name === "TimeoutError" || errorHasCode(error, timeoutErrors)) {
+          return { ...details, state: "unreachable", note: "IPv6 请求超时" };
+        }
+      }
+      return { ...details, state: "fail", note: error.name === "TimeoutError" ? "请求超时" : error.message };
+    }
+  }));
+
+  const workingPaths = new Set(results.filter(({ state }) => state === "ok").map(({ isStun, family }) => `${isStun} ${family}`));
+  return results.map((row) => {
+    if (row.state !== "unreachable") return row;
+    const reachable = workingPaths.has(`${row.isStun} ${row.family}`);
+    return reachable
+      ? { ...row, state: "fail" }
+      : { ...row, state: "unverified", note: `${row.note}；未能确认运行器具备该路径` };
+  });
+}
+
+const icon = { ok: "✅", fail: "❌", unverified: "⚪" };
+const cell = (value) => String(value).replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
+
+export function formatReport(results) {
+  const lines = ["| 状态 | 用途 | 端点 | 说明 |", "| --- | --- | --- | --- |"];
+  for (const row of results) lines.push(`| ${icon[row.state]} | ${cell(row.name)} | \`${cell(row.url)}\` | ${cell(row.note)} |`);
+  const failed = results.filter((row) => row.state === "fail").length;
+  const unverified = results.filter((row) => row.state === "unverified").length;
+  const passed = results.length - failed - unverified;
+  lines.push("", `已通过 ${passed} 项，异常 ${failed} 项，未验证 ${unverified} 项。`);
+  return { text: lines.join("\n"), failed };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const { text, failed } = formatReport(await runHealthChecks());
+  console.log(text);
+  if (failed) process.exitCode = 1;
+}

@@ -50,17 +50,36 @@ const replies = {
   "www.googletagmanager.com": { contentType: "text/javascript", body: "window.gaLoaded = true;" },
 };
 
-async function useFixtures(context, override = () => undefined) {
+const fingerprint = /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/;
+async function useFixtures(context, override = () => undefined, stunAddress = null) {
+  await context.addInitScript((address) => {
+    window.fixtureStunRequests = [];
+    window.RTCPeerConnection = class extends EventTarget {
+      constructor({ iceServers }) {
+        super();
+        window.fixtureStunRequests.push(iceServers[0].urls);
+      }
+      close() {}
+      createDataChannel() {}
+      async createOffer() {}
+      async setLocalDescription() {
+        if (address) this.dispatchEvent(Object.assign(new Event("icecandidate"), {
+          candidate: { type: "srflx", address },
+        }));
+        this.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: null }));
+      }
+    };
+  }, stunAddress);
   const hits = new Map();
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     const key = url.hostname + url.pathname;
     const count = (hits.get(key) ?? 0) + 1;
     hits.set(key, count);
-    if (url.origin === origin && files.has(url.pathname)) {
-      const file = files.get(url.pathname);
+    if (url.origin === origin && (files.has(url.pathname) || fingerprint.test(url.pathname))) {
+      const file = files.get(url.pathname) ?? url.pathname.slice(1);
       const headers = Object.fromEntries(sourceHeaders
-        .filter(([path]) => path === "/*" || path === url.pathname)
+        .filter(([path]) => path === "/*" || path === url.pathname || (path === "/assets/*" && fingerprint.test(url.pathname)))
         .flatMap(([, entries]) => entries));
       await route.fulfill({
         headers,
@@ -167,29 +186,36 @@ test("retains the first sample when the exit changes and runs GA after sampling"
 });
 
 test("completes and retries the main checks while a folded panel is still running", async ({ context, page }) => {
+  let secondRound = false;
   const release = Promise.withResolvers();
   const trace = Promise.withResolvers();
-  const hits = await useFixtures(context, async ({ hostname }) => {
-    if (hostname === "1.1.1.1") {
+  const hits = await useFixtures(context, async ({ hostname }, count) => {
+    if (hostname === "1.1.1.1" && count === 1) {
       trace.resolve();
       await release.promise;
     }
+    if (hostname === "api.ipify.org" && secondRound) return json({ ip: "192.0.2.7" });
+    if (hostname === "checkip.amazonaws.com" && count > 2) return txt("192.0.2.8\n");
   });
   await open(page);
   await trace.promise;
   try {
     await mainDone(page);
     await expect(page.locator("#extra-count")).toHaveText("检测中");
+    await expect(page.locator("#aws [data-ip]").first()).toHaveText("192.0.2.7");
     await expect(page.locator("#refresh")).toBeEnabled();
-    const next = page.waitForRequest((request) => new URL(request.url()).hostname === "uapis.cn");
+    secondRound = true;
     await page.locator("#refresh").click();
-    await next;
     await mainDone(page);
+    await expect(page.locator("#overseas [data-ip]")).toHaveText("192.0.2.7");
+    await expect(page.locator("#verdict-lines")).not.toContainText("AWS 与海外检测使用同一个出口");
     expect(hits("1.1.1.1/cdn-cgi/trace")).toBe(1);
   } finally {
     release.resolve();
   }
-  await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
+  await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
+  await expect(page.locator("#aws [data-ip]").first()).toHaveText("192.0.2.8");
+  await expect(page.locator("#verdict-lines")).toContainText("AWS 与国内、海外检测使用不同出口");
   await page.locator("#extra-panel summary").click();
   await expect(page.locator("#aws .address").nth(1).locator("[data-status]")).toHaveText("IPv6 未验证");
   await expect(page.locator("#aws [data-geo-text]").first()).toHaveText("文档示例地址");
@@ -201,7 +227,7 @@ test("validates both samples returned through the Cloudflare sandbox", async ({ 
     if (hostname === "1.1.1.1" && count === 2) return txt("ip=198.18.0.8\n");
   });
   await open(page);
-  await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
+  await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
   await page.locator("#extra-panel summary").click();
   const rows = page.locator("#cloudflare .address");
   await expect(rows.first().locator("[data-ip]")).toHaveText("198.18.0.7");
@@ -246,11 +272,9 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
   await expect(lines.first()).toHaveText("国内和海外检测使用不同出口");
   // The fixture's domestic IP 45.76.10.20 lies inside Google's 45.76.10.0/24.
   await expect(lines.filter({ hasText: "Google" })).toHaveText("国内出口落在 Google DNS 回显网段内");
-  await expect(page.locator("#extra-count")).toHaveText("3 / 6 已取得");
-  await expect(lines.filter({ hasText: "WebRTC" })).toHaveText([
-    "WebRTC IPv4 未验证：未取得 STUN 回显",
-    "WebRTC IPv6 未验证：未取得 STUN 回显",
-  ]);
+  await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
+  await expect(lines.filter({ hasText: "WebRTC" })).toHaveCount(0);
+  expect(await page.evaluate(() => window.fixtureStunRequests)).toEqual([]);
   await expect(page.locator('#glance a[href="#overseas"] .glance-ip')).toHaveText("8.8.4.4");
 
   await page.locator("#copy-all").click();
@@ -264,22 +288,19 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
 
 
 test("reports the observed IPv6 STUN result and offers manual copying", async ({ context, page }) => {
-  await useFixtures(context);
+  await useFixtures(context, undefined, "2001:db8::2");
   await context.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("denied"); } } });
-    window.RTCPeerConnection = class extends EventTarget {
-      close() {}
-      createDataChannel() {}
-      async createOffer() {}
-      async setLocalDescription() {
-        this.dispatchEvent(Object.assign(new Event("icecandidate"), {
-          candidate: { type: "srflx", address: "2001:db8::2" },
-        }));
-        this.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: null }));
-      }
-    };
   });
   await open(page);
+  await mainDone(page);
+  await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
+  expect(await page.evaluate(() => window.fixtureStunRequests)).toEqual([]);
+  await page.locator("#extra-panel summary").click();
+  expect(await page.evaluate(() => window.fixtureStunRequests)).toEqual([]);
+  await page.locator("#enable-webrtc").click();
+  await expect(page.locator("#extra-count")).toHaveText("4 / 6 已取得");
+  expect(await page.evaluate(() => window.fixtureStunRequests.length)).toBeGreaterThan(0);
   const lines = page.locator("#verdict-lines li");
   await expect(lines.filter({ hasText: "WebRTC" })).toHaveText([
     "WebRTC IPv4 未验证：未取得 STUN 回显",
@@ -386,7 +407,7 @@ test("reports the current check status and the reasons for unavailable results",
   await copy.click();
   await expect(report).not.toHaveValue(/检测仍在进行/);
   await expect(report).toHaveValue(/AWS IPv6：IPv6 未验证\s+checkip.global.api.aws（连接走了 IPv4）/);
-  await expect(report).toHaveValue(/WebRTC IPv6：未验证/);
+  await expect(report).toHaveValue(/WebRTC IPv6：未启用/);
 
   await page.locator("#refresh").click();
   await expect(report).toBeHidden();
@@ -416,7 +437,7 @@ test("updates the IPv6 count when its retry finishes before an IPv4 retry", asyn
 test("shows the loading screen with real progress before styles and scripts arrive", async ({ context, page }) => {
   await useFixtures(context);
   const gate = Promise.withResolvers();
-  await context.route(/\/(style\.css|app\.js)\?v=/, async (route) => {
+  await context.route(/\/assets\/(?:style\.[a-f0-9]{10}\.css|app\.[a-f0-9]{10}\.js)$/, async (route) => {
     await gate.promise;
     await route.fallback();
   });
@@ -435,7 +456,7 @@ test("shows the loading screen with real progress before styles and scripts arri
 
 test("offers a reload when a page file fails to load", async ({ context, page }) => {
   await useFixtures(context);
-  await context.route(/\/style\.css\?v=/, (route) => route.abort());
+  await context.route(/\/assets\/style\.[a-f0-9]{10}\.css$/, (route) => route.abort());
   await page.goto(origin + "/", { waitUntil: "commit" });
   await expect(page.locator("#boot-step")).toHaveText("有文件没能加载下来");
   await expect(page.locator("#boot-reload")).toBeVisible();
@@ -447,10 +468,10 @@ test("sends each row's first request before the app module arrives and reuses it
   context.on("request", (request) => {
     const { hostname, pathname } = new URL(request.url());
     if (hostname === "uapis.cn") order.push("uapis");
-    if (pathname === "/app.js") order.push("app-requested");
+    if (/\/assets\/app\.[a-f0-9]{10}\.js$/.test(pathname)) order.push("app-requested");
   });
   // Registered after the fixtures, so it runs first: hold app.js back to show the early start.
-  await context.route("**/app.js*", async (route) => {
+  await context.route(/\/assets\/app\.[a-f0-9]{10}\.js$/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 800));
     order.push("app-served");
     await route.fallback();
@@ -493,7 +514,7 @@ test.describe("repeat visits", () => {
     await expect.poll(() => page.evaluate(async () => {
       const cache = await caches.open("ip0-shell");
       const keys = (await cache.keys()).map((request) => new URL(request.url));
-      return keys.some((url) => url.pathname === "/") && keys.filter((url) => url.searchParams.has("v")).length === 6;
+      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 6;
     })).toBe(true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });

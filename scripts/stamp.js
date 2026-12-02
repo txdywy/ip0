@@ -1,29 +1,17 @@
-// Adds content hashes to the page's asset URLs (e.g. ./app.js?v=1a2b3c4d5e), so a
-// deploy reaches browsers at once even when a CDN setting stretches cache lifetimes.
-// Run `node scripts/stamp.js` after editing anything in public/; the test suite
-// fails while a reference is stale.
-
+// Produce immutable, content-addressed files in public/assets. The source
+// modules in public/ remain readable by Node. Keep published fingerprints so
+// a page already open during a deploy can still load its own version.
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = new URL("../public/", import.meta.url);
 const read = (name) => readFileSync(new URL(name, root), "utf8");
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 10);
+const stampName = (name, content) => name.replace(/\.(js|css)$/, (_, ext) => "." + hash(content) + "." + ext);
 
-// Point every ./name reference in `text` at ?v=<hash of that file>.
-function retarget(text, names, hashes) {
-  let out = text;
-  for (const name of names) {
-    const pattern = new RegExp(`(["']\\./${name.replace(/[.]/g, "\\.")})(?:\\?v=[0-9a-f]+)?(["'])`, "g");
-    out = out.replace(pattern, `$1?v=${hashes[name]}$2`);
-  }
-  return out;
-}
-
-// Files are processed so each one's hash covers the references inside it.
 export function stamp({ write = false } = {}) {
-  const hashes = {};
+  const fingerprint = {};
   const output = {};
   const plan = [
     ["lib.js", []],
@@ -32,19 +20,35 @@ export function stamp({ write = false } = {}) {
     ["app.js", ["lib.js", "endpoints.js", "probe-runner.js"]],
     ["style.css", []],
     ["analytics.js", []],
-    ["index.html", ["style.css", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "app.js"]],
   ];
-  for (const [name, deps] of plan) {
-    output[name] = retarget(read(name), deps, hashes);
-    hashes[name] = hash(output[name]);
+  for (const [name, imports] of plan) {
+    let content = read(name);
+    for (const dep of imports) content = content.replaceAll('"./' + dep + '"', '"./' + fingerprint[dep] + '"');
+    if (name === "style.css") content = content.replaceAll('url("./fonts/', 'url("../fonts/');
+    fingerprint[name] = stampName(name, content);
+    output["assets/" + fingerprint[name]] = content;
   }
-  const changed = plan.map(([name]) => name).filter((name) => output[name] !== read(name));
-  if (write) for (const name of changed) writeFileSync(new URL(name, root), output[name]);
+  let html = read("index.html");
+  for (const [name, asset] of Object.entries(fingerprint)) {
+    const [base, ext] = name.split(".");
+    const pattern = new RegExp('(\\b(?:href|src)=")\\./(?:assets/)?' + base + '(?:\\.[0-9a-f]{10})?\\.' + ext + '(?:\\?v=[0-9a-f]{10})?"', "g");
+    html = html.replace(pattern, (_, open) => open + "./assets/" + asset + '"');
+  }
+  output["index.html"] = html;
+  const changed = Object.keys(output).filter((name) => {
+    try { return output[name] !== read(name); }
+    catch (error) { if (error.code === "ENOENT") return true; throw error; }
+  });
+  if (write && changed.length) {
+    mkdirSync(new URL("assets/", root), { recursive: true });
+    for (const name of changed) writeFileSync(new URL(name, root), output[name]);
+  }
   return changed;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const changed = stamp({ write: !process.argv.includes("--check") });
-  console.log(changed.length ? `${process.argv.includes("--check") ? "stale" : "updated"}: ${changed.join(", ")}` : "up to date");
-  if (changed.length && process.argv.includes("--check")) process.exit(1);
+  const check = process.argv.includes("--check");
+  const changed = stamp({ write: !check });
+  console.log(changed.length ? (check ? "stale: " : "updated: ") + changed.join(", ") : "up to date");
+  if (changed.length && check) process.exit(1);
 }

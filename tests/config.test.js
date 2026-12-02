@@ -108,9 +108,13 @@ test("versioned files are cached for good and the offline copy stays fresh", () 
   const html = read("index.html");
   const block = (path) => headers.match(new RegExp(`^${path.replace(/[.*]/g, "\\$&")}\n((?:  .+\n?)+)`, "m"))[1];
   for (const name of ["style.css", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "app.js"]) {
-    assert.match(html + read("app.js") + read("endpoints.js"), new RegExp(`\\./${name.replace(/[.]/g, "\\.")}\\?v=[0-9a-f]{10}`), `${name} must stay versioned`);
-    assert.match(block(`/${name}`), /Cache-Control: public, max-age=31536000, immutable/);
+    const [stem, extension] = name.split(".");
+    const match = html.match(new RegExp("assets/(" + stem + "\\.[0-9a-f]{10}\\." + extension + ")"));
+    assert.ok(match, name + " must stay versioned");
+    const digest = createHash("sha256").update(read("assets/" + match[1])).digest("hex").slice(0, 10);
+    assert.equal(match[1], stem + "." + digest + "." + extension);
   }
+  assert.match(block("/assets/*"), /Cache-Control: public, max-age=31536000, immutable/);
   assert.match(block("/sw.js"), /Cache-Control: no-cache/);
   assert.match(block("/*"), /Strict-Transport-Security: max-age=\d+/);
 });
