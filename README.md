@@ -13,7 +13,7 @@
 | 更多检测 · WebRTC | STUN `stun.cloudflare.com:3478`，备用 `stun.l.google.com:19302` | 同左 |
 | 更多检测 · Cloudflare | `1.1.1.1/cdn-cgi/trace`，备用 `1.0.0.1`，最后退到 `ipv4.cloudflare-dns.com` | `[2606:4700:4700::1111]/cdn-cgi/trace`，备用 `[2606:4700:4700::1001]`，最后退到 `ipv6.cloudflare-dns.com` |
 
-“更多检测”是第二个折叠面板，AWS、Cloudflare 和 WebRTC 各一张卡片，卡内分 IPv4、IPv6 两行。它与主检测同时开始，各自显示完成状态。AWS 使用的 `checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是双栈端点。双栈端点回显 IPv4 时，IPv6 行标为“IPv6 未验证”。
+“更多检测”是第二个折叠面板，AWS、Cloudflare 和 WebRTC 各一张卡片，卡内分 IPv4、IPv6 两行。AWS 和 Cloudflare 与主检测同时开始，各自显示完成状态。WebRTC 默认不发出请求；手动启用后仅在当前页面生效，第三方 STUN 服务会看到 UDP 链路的出口 IP。AWS 使用的 `checkip.amazonaws.com` 只有 A 记录，`checkip.global.api.aws` 是双栈端点。双栈端点回显 IPv4 时，IPv6 行标为“IPv6 未验证”。
 
 Cloudflare 优先按 IP 地址访问公共 DNS 的 trace 页面。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。CSP 的来源语法无法写 IPv6 字面量，四个 IP 地址由 `/probe/` 的沙盒 iframe 请求。iframe 只访问允许列表中的 trace 地址，按主页面的指令逐次测速。iframe 有 5 秒就绪时间，请求超时从就绪后开始计时。两个 IP 都失败后才尝试同地址族的域名，并在行内标注。Cloudflare 行还显示接入节点、WARP 和 Zero Trust 网关状态。
 
@@ -21,15 +21,15 @@ Cloudflare 优先按 IP 地址访问公共 DNS 的 trace 页面。按 IP 地址�
 
 ### 探测流程
 
-- 主检测和“更多检测”各有六行，并行运行。每行只接受对应地址族的结果。
+- 主检测有六行；“更多检测”默认运行四行，启用 WebRTC 后运行六行。每行只接受对应地址族的结果。
 - 每行先请求主端点。当前端点失败或 2.5 秒未响应时尝试下一个，最先取得有效回显的结果生效。HTTP 请求与归属地查询超时为 10 秒，STUN 超时为 5 秒。Cloudflare 域名备用端点会等待前两个 IP 端点都失败。
 - `dns.google` 和 `myip.ipip.net` 同时有 A 和 AAAA 记录。同一轮检测共用双栈请求，回显计入匹配的地址族。两行都已取得结果时，会取消仍在等待的共享请求。
 - 行内标明使用的备用端点及此前尝试的状态。网络失败会附上耗时。
-- 每张卡片的重试按钮只重新检测当前卡片。顶部“重新检测”在主区域完成后恢复可用，“更多检测”仍在运行时会继续原来的请求。
+- 每张卡片的重试按钮只重新检测当前卡片。顶部“重新检测”在主区域完成后恢复可用，“更多检测”仍在运行时会先完成原来的请求，再补测最新一轮。诊断和复制报告不会混用不同轮次的结果。
 - 国内 IPv6 主端点是 JSONP，脚本加载失败时沙盒 iframe 会立即回报。
 - 延迟标签显示首次请求耗时。复测回显与首次一致时，同时显示复测耗时。首次和复测都可能包含 DNS 解析、握手和代理转发。国内 IPv6 主端点和计量端点 `uapis.cn` 只取一次样本。
 
-- 首次检测不等模块脚本：`index.html` 的内联脚本在 HTML 到达时就向各行第一个 JSON/文本端点发出请求（`window.ip0Early`），`app.js` 加载后直接接手这些结果与计时，之后的重试和复测照常请求。内联列表须与 `endpoints.js` 一致，测试会检查。
+- 首次检测不等模块脚本：`index.html` 的内联脚本在 HTML 到达时就向各行第一个 JSON/文本端点发出请求（`window.ip0Early`），`app.js` 加载后直接接手这些结果与计时，之后的重试和复测照常请求。每个提前请求从发出时计时，10 秒会实际取消；备用端点胜出时取消仍在进行的请求。内联列表须与 `endpoints.js` 一致，测试会检查。
 - 所有检测中的行共用一个 250 ms 计时器刷新耗时，减少低端手机上的样式重算和布局。
 
 ### Google 网段
@@ -73,9 +73,9 @@ WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，�
 首次打开时，白屏时间主要花在 DNS 解析、TCP 和 TLS 握手、等首字节上，页面代码改不了这一段。再次打开时由 `public/sw.js` 省掉它：
 
 - 检测全部结束后，`app.js` 才注册 Service Worker，避免额外下载挤占测速。Service Worker 不接管当前页面。
-- 它保存首页和首页引用的带版本号的脚本、样式。只有这些文件都存好后才存首页，缓存里的页面总能配上对应版本的文件。
+- 它保存首页和首页引用的带版本号的脚本、样式。它会串行刷新，按文件名中的内容哈希核验脚本和样式；整套文件都核验并保存后才切换首页。刷新失败时保留上一套离线页面。
 - 之后打开首页时直接用缓存画出页面，同时在后台取最新首页，下次打开生效。带查询参数的地址、`/probe/` 和其他站点的请求都不经过缓存，探测结果和延迟不受影响。
-- 带版本号的脚本和样式以 `immutable` 缓存一年，内容一变版本号就变；`sw.js` 以 `no-cache` 提供。全站发送 HSTS，再次输入不带 `https` 的地址时不用先跳转一次。
+- 带内容指纹文件名的脚本和样式以 `immutable` 缓存一年，内容一变版本号就变；`sw.js` 以 `no-cache` 提供。全站发送 HSTS，再次输入不带 `https` 的地址时不用先跳转一次。
 
 部署新版本后，已经访问过的浏览器第一次打开仍是旧版，再打开一次才是新版。
 
@@ -104,13 +104,13 @@ python3 -m http.server 8787 --bind 127.0.0.1 --directory public
 node scripts/stamp.js
 ```
 
-脚本按依赖顺序给资源引用加上内容哈希 `?v=<哈希>`，`node --test` 会在引用过期时失败。浏览器重新验证并取得新 HTML 后，会按新的版本号下载脚本和样式。Cloudflare Pages 默认以 `max-age=0, must-revalidate` 提供 HTML。自定义域名的缓存规则可能覆盖默认值，生产域名应让浏览器遵守源站 HTML 缓存头。
+脚本按依赖顺序生成 `public/assets/<文件名>.<内容哈希>.js/css`，更新 HTML 及模块引用，保留之前发布的指纹文件供旧页面过渡。将新生成的指纹文件与源码一起提交；`node --test` 会在引用或资源过期时失败。浏览器重新验证并取得新 HTML 后，会按新的版本号下载脚本和样式。Cloudflare Pages 默认以 `max-age=0, must-revalidate` 提供 HTML。自定义域名的缓存规则可能覆盖默认值，生产域名应让浏览器遵守源站 HTML 缓存头。
 
-也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改国内 IPv6 的 JSONP 回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。JavaScript 和 CSS 带版本号，以 `immutable` 长期缓存。
+也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改国内 IPv6 的 JSONP 回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。只有内容指纹目录内的脚本和样式使用 `immutable` 长期缓存。
 
 ## 端点巡检
 
-`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。只有 IPv6 的端点、IPv6 字面量和 STUN 在 CI 中跳过。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
+`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。巡检会尝试 IPv6-only 端点并按 IPv4、IPv6 分别发送标准 STUN Binding 请求。运行器无对应网络或无法确认该地址族的 UDP 通路时标记“未验证”，不等同于通过或服务故障。双栈 HTTPS 单次只验证实际返回的地址族。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
 
 ## 测试
 

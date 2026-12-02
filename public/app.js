@@ -1,6 +1,6 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.js?v=ab07d2789a";
-import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js?v=227e9cd80e";
-import { createProbeRunner } from "./probe-runner.js?v=199d9d99fb";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js";
+import { createProbeRunner } from "./probe-runner.js";
 
 const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
@@ -20,6 +20,7 @@ const glance = document.querySelector("#glance");
 const copyAll = document.querySelector("#copy-all");
 const copyReport = document.querySelector("#copy-report");
 const copyFeedback = document.querySelector("#copy-feedback");
+const enableWebrtc = document.querySelector("#enable-webrtc");
 
 function setStatus(element, text, state = "") {
   element.textContent = text;
@@ -246,20 +247,14 @@ function takeEarly(provider) {
   return entry ?? null;
 }
 
-async function useEarly(provider, { started, promise }, signal) {
-  let timer;
-  let onAbort;
+async function useEarly(provider, { promise, abort }, signal) {
+  const onAbort = () => abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
   try {
-    const outcome = await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("请求超时")), Math.max(0, timeoutMs - (performance.now() - started)));
-      }),
-      new Promise((_, reject) => {
-        onAbort = () => reject(new Error("已取消"));
-        signal?.addEventListener("abort", onAbort, { once: true });
-      }),
-    ]);
+    const outcome = await promise;
+    if (signal?.aborted || outcome.error === "cancelled") throw new Error("已取消");
+    if (outcome.error === "timeout") throw new Error("请求超时");
     if (outcome.error) throw new Error(`网络或跨域请求失败（${(outcome.ms / 1000).toFixed(1)} s）`);
     if (!outcome.ok) throw new Error(`HTTP ${outcome.status}`);
     let data;
@@ -270,7 +265,6 @@ async function useEarly(provider, { started, promise }, signal) {
     }
     return { data, ms: outcome.ms };
   } finally {
-    clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
 }
@@ -506,7 +500,7 @@ function stopTicker(tick) {
   }
 }
 
-async function testProbe(probe, race, onDone) {
+async function testProbe(probe, race, round, onDone) {
   const { row, group, providers } = probe;
   const card = row.closest(".card");
   const status = row.querySelector("[data-status]");
@@ -520,6 +514,7 @@ async function testProbe(probe, race, onDone) {
   const sampling = new AbortController();
   probe.sampling = sampling;
   activeProbes += 1;
+  probe.round = round;
   probe.result = null;
   probe.geo = null;
   probe.provider = null;
@@ -632,6 +627,11 @@ function updateMainSummary(prefix) {
 const runningPanels = new Set();
 const retryingCards = new Set();
 const retryButtons = [];
+let currentRound = 0;
+let extraRoundRequested = 0;
+let webrtcEnabled = false;
+let webrtcPending = false;
+const visibleExtraRows = () => extraRows.filter(({ group }) => webrtcEnabled || group !== "webrtc");
 
 const panelFor = (card) => card.closest("#extra-panel") ? "extra" : "main";
 function panelBusy(panel) {
@@ -642,7 +642,7 @@ function updateControls() {
   refresh.disabled = panelBusy("main");
   for (const button of retryButtons) {
     const card = button.closest(".card");
-    button.disabled = runningPanels.has(panelFor(card)) || retryingCards.has(card);
+    button.disabled = runningPanels.has(panelFor(card)) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled);
   }
   if (runningPanels.has("main") || [...retryingCards].some((card) => card.closest("#ipv6-panel"))) {
     setStatus(ipv6Count, "检测中", "loading");
@@ -650,17 +650,21 @@ function updateControls() {
     const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
     setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
   }
-  if (panelBusy("extra")) {
+  if (panelBusy("extra") || extraRoundRequested) {
     setStatus(extraCount, "检测中", "loading");
   } else {
-    const extra = tally(extraRows);
+    const extra = tally(visibleExtraRows());
     setStatus(extraCount, `${extra.text} 已取得`, extra.state);
   }
 }
 
-function checkRows(rows, panel, onDone = () => {}) {
-  const race = createProbeRunner(fetchAddress, hedgeMs);
-  const checks = rows.map((probe) => testProbe(probe, race, () => {
+function checkRows(rows, panel, round, onDone = () => {}) {
+  const starts = new Map([...early].map(([url, { started }]) => [url, started]));
+  const race = createProbeRunner(fetchAddress, hedgeMs, (provider) => {
+    const started = starts.get(provider.url);
+    return started === undefined ? 0 : performance.now() - started;
+  });
+  const checks = rows.map((probe) => testProbe(probe, race, round, () => {
     if (panel === "main") compareGoogle(mainRows);
     onDone();
   }));
@@ -668,7 +672,7 @@ function checkRows(rows, panel, onDone = () => {}) {
   return Promise.all(checks);
 }
 
-async function runMainChecks() {
+async function runMainChecks(round) {
   runningPanels.add("main");
   updateControls();
   refresh.textContent = "检测中…";
@@ -679,7 +683,7 @@ async function runMainChecks() {
   summaryProgress.textContent = ` · 已完成 0 / ${mainRows.length}`;
   const started = performance.now();
   try {
-    await checkRows(mainRows, "main", markFinished);
+    await checkRows(mainRows, "main", round, markFinished);
     updateMainSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
   } finally {
     summaryProgress.textContent = "";
@@ -690,28 +694,45 @@ async function runMainChecks() {
   }
 }
 
-async function runExtraChecks() {
+function startQueuedExtra() {
+  if (panelBusy("extra")) return;
+  if (extraRoundRequested) {
+    const round = extraRoundRequested;
+    extraRoundRequested = 0;
+    webrtcPending = false;
+    void runExtraChecks(round);
+  } else if (webrtcPending) {
+    webrtcPending = false;
+    const card = document.getElementById("webrtc");
+    void retryCard(card, card.querySelector(".retry"));
+  }
+}
+
+async function runExtraChecks(round) {
   runningPanels.add("extra");
   updateControls();
   try {
-    await checkRows(extraRows, "extra");
+    await checkRows(visibleExtraRows(), "extra", round);
   } finally {
     runningPanels.delete("extra");
+    startQueuedExtra();
     updateControls();
   }
 }
 
 function runChecks() {
   if (panelBusy("main")) return;
+  const round = ++currentRound;
   resetCopy(copyAll, copyReport);
-  void runMainChecks();
-  if (!panelBusy("extra")) void runExtraChecks();
+  extraRoundRequested = round;
+  void runMainChecks(round);
+  startQueuedExtra();
 }
 
 // Re-run only the rows inside one card.
 async function retryCard(card, button) {
   const panel = panelFor(card);
-  if (runningPanels.has(panel) || retryingCards.has(card)) return;
+  if (runningPanels.has(panel) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled)) return;
   const rows = addressRows.filter((probe) => card.contains(probe.row));
   resetCopy(copyAll, copyReport);
   retryingCards.add(card);
@@ -721,10 +742,11 @@ async function retryCard(card, button) {
   button.dataset.spinning = "";
   updateControls();
   try {
-    await checkRows(rows, panel);
+    await checkRows(rows, panel, currentRound);
   } finally {
     delete button.dataset.spinning;
     retryingCards.delete(card);
+    startQueuedExtra();
     if (panel === "main" && !panelBusy("main")) {
       updateMainSummary("重新检测完成");
     }
@@ -771,8 +793,8 @@ function renderVerdict() {
   const rowsFor = (family) => Object.fromEntries(addressRows
     .filter((probe) => probe.family === family)
     .map((probe) => [probe.group, {
-      state: probe.row.dataset.state,
-      result: probe.result,
+      state: probe.round === currentRound ? probe.row.dataset.state : "idle",
+      result: probe.round === currentRound ? probe.result : null,
       literalHost: probe.provider?.literal ? hostOf(probe.provider) : "",
     }]));
   const lines = diagnose(rowsFor("IPv4"), rowsFor("IPv6"));
@@ -829,6 +851,14 @@ function reportText() {
     lines.push("", `【${title}】`);
     for (const probe of rows) {
       const name = `${groups[probe.group]}${title === "更多检测" ? ` ${probe.family}` : ""}`;
+      if (probe.group === "webrtc" && !webrtcEnabled) {
+        lines.push(`${name}：未启用`);
+        continue;
+      }
+      if (probe.round !== currentRound) {
+        lines.push(`${name}：本轮等待检测`);
+        continue;
+      }
       if (!probe.result) {
         const status = probe.row.dataset.state === "loading" ? "检测中" : probe.row.querySelector("[data-status]").textContent;
         lines.push(`${name}：${status}`);
@@ -917,6 +947,12 @@ function needsFlagFont() {
 }
 if (needsFlagFont()) document.documentElement.classList.add("flag-font");
 
+enableWebrtc.addEventListener("click", () => {
+  webrtcEnabled = true;
+  enableWebrtc.hidden = true;
+  webrtcPending = true;
+  startQueuedExtra();
+}, { once: true });
 refresh.addEventListener("click", runChecks);
 runChecks();
 // The inline loading script attaches style.css. If something blocked that script, attach it here.

@@ -193,8 +193,8 @@ export function readTrace(text) {
     ip: fields.ip,
     extra: [
       fields.colo ? `Cloudflare 节点 ${fields.colo}` : "",
-      fields.warp && fields.warp !== "off" ? `WARP ${fields.warp}` : "",
-      fields.gateway && fields.gateway !== "off" ? `Zero Trust 网关 ${fields.gateway}` : "",
+      fields.warp === "off" ? "WARP 关闭" : fields.warp ? `WARP ${fields.warp}` : "WARP 未知",
+      fields.gateway === "off" ? "Zero Trust 网关关闭" : fields.gateway ? `Zero Trust 网关 ${fields.gateway}` : "Zero Trust 网关未知",
     ],
   };
 }

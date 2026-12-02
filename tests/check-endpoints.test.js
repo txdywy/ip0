@@ -1,41 +1,157 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { createSocket } from "node:dgram";
+import { once } from "node:events";
+import { checkStun, formatReport, makeStunRequest, readStunReply, runHealthChecks, runnerHasIPv6 } from "../scripts/check-endpoints.js";
 
-test("endpoint health rejects the wrong CORS origin and address family", () => {
-  const setup = `
-    globalThis.fetch = async (url, { headers }) => {
+const ipReader = ({ ip }) => ({ ip });
+const readText = (ip) => ({ ip });
+const probe = (url, stack, request, read = ipReader) => ({ url, stack, request, read });
+
+test("endpoint health rejects the wrong CORS origin and address family", async () => {
+  const results = await runHealthChecks({
+    ipv6: false,
+    geo: [],
+    probeGroups: {
+      cloudflare: { IPv4: [probe("https://1.1.1.1", "IPv4", "frame", readText), probe("https://1.0.0.1", "IPv4", "frame", readText)] },
+      overseas: { IPv4: [probe("https://api.ipify.org", "IPv4"), probe("https://api-ipv4.ip.sb", "IPv4")] },
+    },
+    request: async (url, { headers }) => {
       const { hostname } = new URL(url);
-      let body = "";
-      let allowOrigin = "*";
-      if (hostname === "1.1.1.1") {
-        if (headers.Origin !== "null") throw new Error("sandbox request origin is wrong");
-        body = "ip=192.0.2.1";
-        allowOrigin = "https://ip0.hackx64.eu.org";
-      } else if (hostname === "1.0.0.1") {
-        if (headers.Origin !== "null") throw new Error("sandbox request origin is wrong");
-        body = "ip=192.0.2.1";
-        allowOrigin = "null";
-      } else if (hostname === "api.ipify.org" || hostname === "api-ipv4.ip.sb") {
-        if (headers.Origin !== "https://ip0.hackx64.eu.org") throw new Error("page request origin is wrong");
-        body = JSON.stringify({ ip: hostname === "api.ipify.org" ? "2001:db8::1" : "192.0.2.1" });
+      if (hostname === "1.1.1.1" || hostname === "1.0.0.1") {
+        assert.equal(headers.Origin, "null");
+        const allowOrigin = hostname === "1.1.1.1" ? "https://ip0.hackx64.eu.org" : "null";
+        return new Response("192.0.2.1", { headers: { "access-control-allow-origin": allowOrigin } });
       }
-      return new Response(body, {
-        status: body ? 200 : 503,
-        headers: { "access-control-allow-origin": allowOrigin },
-      });
-    };
-  `;
-  const script = fileURLToPath(new URL("../scripts/check-endpoints.js", import.meta.url));
-  const run = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(setup)}`, script], {
-    encoding: "utf8",
-    timeout: 5000,
+      assert.equal(headers.Origin, "https://ip0.hackx64.eu.org");
+      return Response.json({ ip: hostname === "api.ipify.org" ? "2001:db8::1" : "192.0.2.1" }, { headers: { "access-control-allow-origin": "*" } });
+    },
   });
-  assert.ifError(run.error);
-  assert.equal(run.status, 1, run.stderr);
-  assert.match(run.stdout, /❌.*1\.1\.1\.1.*缺少跨域许可/);
-  assert.match(run.stdout, /✅.*1\.0\.0\.1.*192\.0\.2\.1/);
-  assert.match(run.stdout, /❌.*api\.ipify\.org.*预期 IPv4，实际回显 IPv6/);
-  assert.match(run.stdout, /✅.*api-ipv4\.ip\.sb.*192\.0\.2\.1/);
+  const { text, failed } = formatReport(results);
+  assert.equal(failed, 2);
+  assert.match(text, /❌.*1\.1\.1\.1.*缺少跨域许可/);
+  assert.match(text, /✅.*1\.0\.0\.1.*192\.0\.2\.1/);
+  assert.match(text, /❌.*api\.ipify\.org.*预期 IPv4，实际回显 IPv6/);
+  assert.match(text, /✅.*api-ipv4\.ip\.sb.*192\.0\.2\.1/);
+});
+
+test("IPv6 capability excludes loopback and link-local; absent routes are visible, not passes", async () => {
+  const interfaces = {
+    l0: [{ family: "IPv6", internal: true, address: "::1" }],
+    eth0: [{ family: "IPv6", internal: false, address: "fe80::1234" }],
+  };
+  assert.equal(runnerHasIPv6(interfaces), false);
+  interfaces.eth0.push({ family: "IPv6", internal: false, address: "2001:db8::1" });
+  assert.equal(runnerHasIPv6(interfaces), true);
+  const options = {
+    geo: [],
+    probeGroups: { domestic: { IPv6: [probe("https://ipv6.example.test/ip", "IPv6", "jsonp")] } },
+  };
+  const results = await runHealthChecks({
+    ...options,
+    ipv6: false,
+    request: async () => assert.fail("must not request IPv6 on an IPv4-only runner"),
+  });
+  assert.equal(results[0].state, "unverified");
+  assert.deepEqual(formatReport(results).failed, 0);
+  assert.match(formatReport(results).text, /未验证 1 项/);
+  const noRoute = await runHealthChecks({
+    ...options,
+    ipv6: true,
+    request: async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error(), { code: "ENETUNREACH" }) }); },
+  });
+  assert.equal(noRoute[0].state, "unverified");
+  const timeout = new DOMException("timed out", "TimeoutError");
+  const anyIpv6 = await runHealthChecks({
+    ...options,
+    ipv6: true,
+    probeGroups: { domestic: { IPv6: [
+      probe("https://good.example.test", "IPv6"),
+      probe("https://slow.example.test", "IPv6"),
+    ] } },
+    request: async (url) => {
+      if (url.includes("slow")) throw timeout;
+      return Response.json({ ip: "2001:db8::1" }, { headers: { "access-control-allow-origin": "*" } });
+    },
+  });
+  assert.deepEqual(anyIpv6.map(({ state }) => state), ["ok", "fail"]);
+  const noIpv6 = await runHealthChecks({ ...options, ipv6: true, request: async () => { throw timeout; } });
+  assert.equal(noIpv6[0].state, "unverified");
+});
+
+test("IPv6 checks and validates JSONP without executing its response", async () => {
+  const results = await runHealthChecks({
+    ipv6: true,
+    geo: [],
+    probeGroups: {
+      domestic: { IPv6: [
+        probe("https://good.example.test/ip?other=1", "IPv6", "jsonp"),
+        probe("https://bad.example.test/ip", "IPv6", "jsonp"),
+      ] },
+    },
+    request: async (url) => {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get("callback"), "receiveProbe");
+      if (parsed.hostname.startsWith("good")) {
+        assert.equal(parsed.searchParams.get("other"), "1");
+        return new Response('/**/ receiveProbe({"ip":"2001:db8::1"});');
+      }
+      return new Response("<html>outage</html>");
+    },
+  });
+  assert.deepEqual(results.map(({ state }) => state), ["ok", "fail"]);
+  assert.match(results[1].note, /预期回调/);
+});
+
+test("STUN assesses each address family independently and distinguishes unavailable infrastructure", async () => {
+  const probeGroups = { webrtc: {} };
+  for (const family of ["IPv4", "IPv6"]) {
+    probeGroups.webrtc[family] = [
+      probe("stun:first.example.test:3478", family, "stun"),
+      probe("stun:second.example.test:3478", family, "stun"),
+    ];
+  }
+  const hits = [];
+  const results = await runHealthChecks({
+    ipv6: true,
+    geo: [],
+    probeGroups,
+    stun: async ({ url, stack }) => {
+      hits.push([url, stack]);
+      return url.includes("first") && stack === "IPv4"
+        ? { state: "ok", note: "UDP Binding 回显 IPv4" }
+        : { state: "unreachable", note: "UDP 探测超时" };
+    },
+  });
+  assert.equal(hits.length, 4);
+  assert.deepEqual(results.map(({ state }) => state), ["ok", "fail", "unverified", "unverified"]);
+});
+
+test("STUN matching replies must report a well-formed mapped address in the requested family", () => {
+  const request = makeStunRequest(Buffer.alloc(12, 1));
+  assert.equal(request.readUInt16BE(0), 0x0001);
+  assert.equal(request.readUInt32BE(4), 0x2112a442);
+  const mapped = Buffer.from([0, 0x20, 0, 8, 0, 1, 0, 0, 0, 0, 0, 0]);
+  const reply = Buffer.concat([request, mapped]);
+  reply.writeUInt16BE(0x0101, 0);
+  reply.writeUInt16BE(mapped.length, 2);
+  assert.equal(readStunReply(reply, request, "IPv4"), true);
+  assert.throws(() => readStunReply(reply, request, "IPv6"), /未回显有效 IPv6 地址/);
+  assert.equal(readStunReply(reply, makeStunRequest(Buffer.alloc(12, 2)), "IPv4"), false);
+});
+
+test("the UDP client can complete a Binding transaction against a local fixture", async (t) => {
+  const server = createSocket("udp4");
+  t.after(() => { try { server.close(); } catch {} });
+  server.bind(0, "127.0.0.1");
+  await once(server, "listening");
+  server.on("message", (request, peer) => {
+    const mapped = Buffer.from([0, 0x20, 0, 8, 0, 1, 0, 0, 0, 0, 0, 0]);
+    const reply = Buffer.concat([request, mapped]);
+    reply.writeUInt16BE(0x0101, 0);
+    reply.writeUInt16BE(mapped.length, 2);
+    server.send(reply, peer.port, peer.address);
+  });
+  const result = await checkStun({ url: `stun:127.0.0.1:${server.address().port}`, stack: "IPv4" });
+  assert.deepEqual(result, { state: "ok", note: "UDP Binding 回显 IPv4" });
 });

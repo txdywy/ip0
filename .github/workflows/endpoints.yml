@@ -9,6 +9,11 @@ permissions:
   contents: read
   issues: write
 
+# Prevent overlapping manual/scheduled runs from opening duplicate issues.
+concurrency:
+  group: endpoint-health
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -24,6 +29,7 @@ jobs:
           node scripts/check-endpoints.js > report.md
           echo "status=$?" >> "$GITHUB_OUTPUT"
           cat report.md >> "$GITHUB_STEP_SUMMARY"
+      # Unverified runner paths appear in the summary without opening an issue.
       # One open issue collects failures; later runs add a comment instead of a new issue.
       - if: steps.check.outputs.status != '0'
         env:

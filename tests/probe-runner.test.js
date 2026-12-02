@@ -71,3 +71,21 @@ test("a last resort waits for every earlier request to fail", async ({ mock }) =
   primary.reject(new Error("timed out"));
   assert.equal((await result).provider, last);
 });
+
+test("hedges from the original prefetch time and cancels a losing request", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const seen = [];
+  let primarySignal;
+  const fallback = { ...v4, url: "https://fallback.test/" };
+  const run = createProbeRunner((provider, signal) => {
+    if (provider === fallback) return Promise.resolve({ family: "IPv4" });
+    primarySignal = signal;
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  }, 2500, (provider) => provider === v4 ? 2000 : 0);
+  const result = run(row("IPv4", v4, fallback), (_, provider) => seen.push(provider));
+  mock.timers.tick(499);
+  assert.deepEqual(seen, [v4]);
+  mock.timers.tick(1);
+  assert.equal((await result).provider, fallback);
+  assert.equal(primarySignal.aborted, true);
+});

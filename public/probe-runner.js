@@ -15,7 +15,7 @@ class AddressFamilyMismatch extends Error {
 }
 
 // Each detection owns its dual-stack requests, including concurrent card retries.
-export function createProbeRunner(fetchAddress, hedgeMs) {
+export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0) {
   const shared = new Map();
 
   async function fetchShared(provider, signal) {
@@ -81,6 +81,7 @@ export function createProbeRunner(fetchAddress, hedgeMs) {
 
         const index = next++;
         pending += 1;
+        const delay = Math.max(0, hedgeMs - earlyElapsed(provider));
         onAttempt(index, provider);
         attempt(provider, family, controller.signal).then(
           (result) => {
@@ -94,7 +95,7 @@ export function createProbeRunner(fetchAddress, hedgeMs) {
             launch();
           },
         );
-        hedge = setTimeout(() => launch(true), hedgeMs);
+        hedge = setTimeout(() => launch(true), delay);
       }
 
       launch();
