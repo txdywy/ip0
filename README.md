@@ -50,7 +50,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 统计
 
-正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载，并等待进行中的探测和复测结束。引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 也已在 CSP 中放行。
+正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载，并等待进行中的探测和复测结束。引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 只在正常页面的 CSP 中放行。探测 iframe 通过 `Cache-Control: no-transform` 禁止边缘改写，不向它放开第三方脚本。如果线上仍在 `/probe/` 注入统计脚本，应在 Cloudflare Web Analytics 中仅排除探测页，保留首页统计。
 
 ### 分流诊断与 WebRTC
 
@@ -78,6 +78,10 @@ WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，�
 - 带内容指纹文件名的脚本和样式以 `immutable` 缓存一年，内容一变版本号就变；`sw.js` 以 `no-cache` 提供。全站发送 HSTS，再次输入不带 `https` 的地址时不用先跳转一次。
 
 部署新版本后，已经访问过的浏览器第一次打开仍是旧版，再打开一次才是新版。
+
+## 站点发现
+
+正式首页的 canonical、`robots.txt`、`sitemap.xml` 和 `llms.txt` 都指向 `https://ip0.hackx64.eu.org/`。如果更换正式域名，记得同步更新这些文件以及分析和巡检的站点地址。探测 iframe 使用 `X-Robots-Tag: noindex`，无需在 robots.txt 禁止抓取它。
 
 ## 本地运行
 

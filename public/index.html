@@ -7,17 +7,19 @@
   <meta property="og:title" content="ip0 · 出口 IP 检测">
   <meta property="og:description" content="比较国内、海外、Google、AWS 和 Cloudflare 看到的公网出口 IP，检查代理分流是否生效。">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ip0.hackx64.eu.org/">
+  <link rel="canonical" href="https://ip0.hackx64.eu.org/">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.74b9ce5972.css" as="style">
+  <link rel="preload" href="./assets/style.1fc2fa2862.css" as="style">
   <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
   <link rel="modulepreload" href="./assets/endpoints.9a6d1c2f8d.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <script defer src="./assets/analytics.8b0b225297.js"></script>
-  <script type="module" src="./assets/app.f0507f9d0d.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.74b9ce5972.css"></noscript>
+  <script type="module" src="./assets/app.d9e149eaef.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.1fc2fa2862.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -340,7 +342,7 @@
       <input class="copy-address" type="text" readonly hidden>
       <p class="geo" data-geo hidden><span class="flag" data-flag aria-hidden="true"></span><span data-geo-text></span> <span class="geo-source" data-geo-source></span></p>
       <p class="details" data-details hidden></p>
-      <p class="endpoint">来源 <a data-source target="_blank" rel="noreferrer"></a></p>
+      <p class="endpoint">来源 <span data-source></span></p>
     </div>
   </template>
 </body>

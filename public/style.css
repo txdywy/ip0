@@ -128,7 +128,7 @@ h3 { font-size: 1rem; }
 .status[data-state="loading"] { font-variant-numeric: tabular-nums; }
 .status[data-state="loading"]::before { content: ""; display: inline-block; width: .62em; height: .62em; margin-right: .4em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -.05em; animation: spin .7s linear infinite; }
 .latency { font: 700 .8125rem / 1.2 var(--mono); cursor: help; }
-.latency small { margin-left: .4rem; font-weight: 400; opacity: .75; }
+.latency small { margin-left: .4rem; font-weight: 400; }
 .latency small:empty { display: none; }
 
 /* Loading animations move with transform only, so the compositor runs them without restyling the page each frame. */

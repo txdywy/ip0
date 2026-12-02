@@ -230,9 +230,17 @@ const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
 
 // STUN URLs cannot be opened in a tab, so they are shown without a link.
 function setSource(source, provider) {
-  source.textContent = hostOf(provider);
-  if (/^https?:/.test(provider.url)) source.href = provider.url;
-  else source.removeAttribute("href");
+  const label = hostOf(provider);
+  if (!/^https?:/.test(provider.url)) {
+    source.textContent = label;
+    return;
+  }
+  const link = source.firstElementChild ?? document.createElement("a");
+  link.href = provider.url;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  link.textContent = label;
+  if (!link.parentNode) source.replaceChildren(link);
 }
 
 // One request with its own timeout. `signal` cancels it early when another endpoint won.
