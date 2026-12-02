@@ -6,6 +6,9 @@ const publicDir = new URL("../public/", import.meta.url);
 const files = new Map([
   ["/", "index.html"],
   ["/probe/", "probe/index.html"],
+  ["/robots.txt", "robots.txt"],
+  ["/sitemap.xml", "sitemap.xml"],
+  ["/llms.txt", "llms.txt"],
   ...["app.js", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "style.css", "favicon.svg", "sw.js", "fonts/TwemojiCountryFlags.woff2"]
     .map((file) => ["/" + file, file]),
 ]);
@@ -13,6 +16,8 @@ const types = {
   html: "text/html; charset=utf-8",
   js: "text/javascript; charset=utf-8",
   css: "text/css",
+  txt: "text/plain; charset=utf-8",
+  xml: "application/xml; charset=utf-8",
   svg: "image/svg+xml",
   woff2: "font/woff2",
 };
@@ -301,6 +306,9 @@ test("reports the observed IPv6 STUN result and offers manual copying", async ({
   await page.locator("#enable-webrtc").click();
   await expect(page.locator("#extra-count")).toHaveText("4 / 6 已取得");
   expect(await page.evaluate(() => window.fixtureStunRequests.length)).toBeGreaterThan(0);
+  await expect(page.locator("#webrtc [data-source] a")).toHaveCount(0);
+  await expect(page.locator("#webrtc [data-source]").first()).toContainText("stun.");
+  await expect(page.locator("#overseas [data-source] a")).toHaveAttribute("href", /^https:\/\//);
   const lines = page.locator("#verdict-lines li");
   await expect(lines.filter({ hasText: "WebRTC" })).toHaveText([
     "WebRTC IPv4 未验证：未取得 STUN 回显",
@@ -521,4 +529,62 @@ test.describe("repeat visits", () => {
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.locator("#boot")).toHaveCount(0);
   });
+});
+
+test("discovery routes return real documents and the probe opts out of HTML injection", async ({ context, page }) => {
+  await useFixtures(context);
+  await open(page);
+  const { robots, sitemap, llms, frame } = await page.evaluate(async () => {
+    const read = async (path) => {
+      const response = await fetch(path);
+      return { status: response.status, type: response.headers.get("content-type"), body: await response.text(),
+        cache: response.headers.get("cache-control"), indexing: response.headers.get("x-robots-tag") };
+    };
+    const [robots, sitemap, llms, frame] = await Promise.all(["/robots.txt", "/sitemap.xml", "/llms.txt", "/probe/"].map(read));
+    return { robots, sitemap, llms, frame };
+  });
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", origin + "/");
+  expect(robots.type).toContain("text/plain");
+  expect(robots.body).toContain("Sitemap: " + origin + "/sitemap.xml");
+  expect(sitemap.type).toContain("application/xml");
+  expect(sitemap.body).toContain("<loc>" + origin + "/</loc>");
+  expect(llms.type).toContain("text/plain");
+  expect(llms.body).toContain("静态 HTML 不包含访客的 IP 或实时检测结果");
+  for (const result of [robots, sitemap, llms, frame]) expect(result.status).toBe(200);
+  expect(frame.cache).toContain("no-transform");
+  expect(frame.indexing).toBe("noindex");
+});
+
+test("latency detail text keeps accessible contrast in both themes", async ({ context, page }) => {
+  await useFixtures(context);
+  await open(page);
+  await mainDone(page);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const contrasts = await page.evaluate(() => {
+      const chip = document.querySelector("#overseas .latency");
+      const detail = chip.querySelector("small");
+      // Force both relevant states deterministically, independent of machine speed.
+      detail.textContent = "首次 4197 ms";
+      function rgb(color) {
+        return color.match(/\d+/g).map(Number);
+      }
+      function luminance(values) {
+        return values.map((value) => value / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+      }
+      const original = chip.dataset.speed;
+      const ratios = ["fast", "medium", "slow"].map((speed) => {
+        chip.dataset.speed = speed;
+        const background = rgb(getComputedStyle(chip).backgroundColor);
+        const style = getComputedStyle(detail);
+        const foreground = rgb(style.color).map((value, index) => value * Number(style.opacity) + background[index] * (1 - Number(style.opacity)));
+        const levels = [luminance(background), luminance(foreground)];
+        return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
+      });
+      chip.dataset.speed = original;
+      return ratios;
+    });
+    for (const contrast of contrasts) expect(contrast).toBeGreaterThanOrEqual(4.5);
+  }
 });

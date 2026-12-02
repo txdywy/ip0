@@ -139,3 +139,19 @@ test("early requests in index.html match each row's first fetchable endpoint", (
   }
   assert.deepEqual(inline, [...expected].sort());
 });
+
+test("the canonical, sitemap and discovery documents agree on the public homepage", () => {
+  const page = read("index.html");
+  const url = "https://ip0.hackx64.eu.org/";
+  assert.ok(page.includes(`<link rel="canonical" href="${url}">`));
+  assert.ok(page.includes(`<meta property="og:url" content="${url}">`));
+  assert.equal(page.match(/rel="canonical"/g)?.length, 1);
+  assert.ok(read("sitemap.xml").includes(`<loc>${url}</loc>`));
+  assert.ok(read("robots.txt").includes(`Sitemap: ${url}sitemap.xml`));
+  assert.ok(read("llms.txt").includes(`(${url})`));
+  for (const path of ["/probe/", "/probe/index.html"]) {
+    const section = headers.split("\n\n").find((block) => block.startsWith(path + "\n"));
+    assert.match(section, /X-Robots-Tag: noindex/);
+    assert.match(section, /Cache-Control: [^\n]*no-transform/);
+  }
+});
