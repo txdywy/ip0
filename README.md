@@ -68,6 +68,12 @@ WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，�
 
 修改内联的 `<style>` 或 `<script>` 后，要同步更新 `_headers` 里 `/` 和 `/index.html` 的 `style-src`、`script-src` 哈希，`node --test` 会检查。
 
+### 旧浏览器与手机端
+
+页面模块需要 Chrome/Edge 86+、Safari 和 iOS 14+、Firefox 79+，国内主流 Chromium 内核浏览器（微信 XWeb、QQ、UC 新版、华为、小米等）都在此范围内。内联脚本只用 Chrome 55、Safari 11 也能解析的语法（测试会检查它不含 `?.`、`??`、`??=` 和无参数 `catch`），并检查 `noModule`、`BigInt` 和 `replaceChildren`：浏览器过旧时，加载画面改为提示升级或换用新版浏览器，不再一直转圈，也不发提前探测请求；在微信、QQ、微博、支付宝、钉钉等内置浏览器里，提示点右上角菜单“在浏览器打开”。
+
+手机端：`text-size-adjust` 阻止 iOS 横屏和部分安卓浏览器自动放大字号；按钮和链接去掉点按高亮，并用 `touch-action: manipulation` 消除旧 WebView 的点击延迟；悬停效果只在 `@media (hover: hover)` 下生效，点按后不会停留在悬停样式。
+
 ### 再次访问
 
 首次打开时，白屏时间主要花在 DNS 解析、TCP 和 TLS 握手、等首字节上，页面代码改不了这一段。再次打开时由 `public/sw.js` 省掉它：

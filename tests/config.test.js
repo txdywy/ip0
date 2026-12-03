@@ -129,7 +129,7 @@ test("the offline copy is registered only after the checks and never touches oth
 
 test("early requests in index.html match each row's first fetchable endpoint", () => {
   const page = read("index.html");
-  const block = page.match(/window\.ip0Early = new Map\(\[([\s\S]*?)\]\.map/)[1];
+  const block = page.match(/window\.ip0Early = new Map\(window\.ip0Legacy \? \[\] : \[([\s\S]*?)\]\.map/)[1];
   const inline = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]).sort();
   const expected = new Set();
   for (const families of Object.values(probes)) {
@@ -154,4 +154,12 @@ test("the canonical, sitemap and discovery documents agree on the public homepag
     assert.match(section, /X-Robots-Tag: noindex/);
     assert.match(section, /Cache-Control: [^\n]*no-transform/);
   }
+});
+
+test("the inline script avoids syntax that old browsers cannot parse", () => {
+  // Old browsers must still run it to show the upgrade hint, so no ?., ??, ??= or catch without a binding.
+  const script = read("index.html").match(/<script>([\s\S]*?)<\/script>/)[1];
+  const code = script.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+  assert.doesNotMatch(code, /\?\.|\?\?|catch\s*\{/);
+  assert.match(script, /window\.ip0Legacy = /);
 });

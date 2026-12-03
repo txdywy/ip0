@@ -13,13 +13,13 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.1fc2fa2862.css" as="style">
+  <link rel="preload" href="./assets/style.cb4b1334bc.css" as="style">
   <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
   <link rel="modulepreload" href="./assets/endpoints.9a6d1c2f8d.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <script defer src="./assets/analytics.8b0b225297.js"></script>
   <script type="module" src="./assets/app.d9e149eaef.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.1fc2fa2862.css"></noscript>
+  <noscript><link rel="stylesheet" href="./assets/style.cb4b1334bc.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -62,9 +62,16 @@
     }
   </style>
   <script>
+    // 这段内联脚本只用 Chrome 55、Safari 11 也能解析的语法（不用 ?.、??、??=、无参数 catch），
+    // 好让过旧的浏览器至少能看到提示，而不是一直转圈。
+    // @legacy-start
+    // 页面模块需要 Chrome/Edge 86+、Safari 14+、Firefox 79+（??=、replaceChildren、BigInt）。
+    window.ip0Legacy = !("noModule" in HTMLScriptElement.prototype && typeof BigInt === "function" && "replaceChildren" in Element.prototype);
+    // @legacy-end
+
     // 提前探测：HTML 一到就发出各行主端点的请求，不等模块脚本下载执行；app.js 加载后直接接手结果。
     // 列表须与 endpoints.js 中各行第一个 json/text 端点一致（tests/config.test.js 会检查）。
-    window.ip0Early = new Map([
+    window.ip0Early = new Map(window.ip0Legacy ? [] : [
       "https://uapis.cn/api/v1/network/myip",
       "https://api.ipify.org/?format=json",
       "https://api6.ipify.org/?format=json",
@@ -78,7 +85,7 @@
       const timeoutMs = 10000;
       let aborted;
       const abort = (reason = "cancelled") => {
-        aborted ??= reason;
+        if (!aborted) aborted = reason;
         controller.abort();
       };
       const timer = setTimeout(() => abort("timeout"), timeoutMs);
@@ -87,16 +94,18 @@
           const body = response.ok ? await response.text() : "";
           const ms = elapsed();
           return aborted || ms >= timeoutMs
-            ? { error: aborted ?? "timeout", ms }
+            ? { error: aborted || "timeout", ms }
             : { ok: response.ok, status: response.status, body, ms };
         })
-        .catch(() => ({ error: aborted ?? "network", ms: elapsed() }))
+        .catch(() => ({ error: aborted || "network", ms: elapsed() }))
         .finally(() => clearTimeout(timer));
       return [url, { started, promise, abort }];
     }));
 
     // 首屏加载画面：内联在 HTML 里，先于样式和脚本显示，进度只随真实加载步骤前进。
     (() => {
+      // 微信、QQ、微博、支付宝、钉钉等内置浏览器可以引导用户改用系统浏览器打开。
+      const inApp = /MicroMessenger|QQ\/|Weibo|AlipayClient|DingTalk|Lark/i.test(navigator.userAgent);
       const root = document.documentElement;
       root.classList.add("booting");
       const byId = (id) => document.getElementById(id);
@@ -113,6 +122,15 @@
         const fill = byId("boot-fill");
         const step = byId("boot-step");
         if (!fill || !step || finished) return;
+        if (window.ip0Legacy) {
+          const title = byId("boot-title");
+          if (title) title.textContent = "当前浏览器版本过旧";
+          fill.parentNode.hidden = true;
+          step.textContent = inApp
+            ? "请点右上角「···」，选择「在浏览器打开」。"
+            : "请升级浏览器，或改用新版 Chrome、Edge、Safari、Firefox 打开。";
+          return;
+        }
         const loadedScripts = scripts.length ? (scripts.length - pending.size) / scripts.length : 1;
         const share = .12 + (cssDone ? .22 : 0) + loadedScripts * .48 + (ready ? .18 : 0);
         fill.style.transform = `scaleX(${Math.min(share, 1)})`;
@@ -130,7 +148,7 @@
         const slow = byId("boot-slow");
         const text = byId("boot-wait");
         const button = byId("boot-reload");
-        if (!slow || !text || !button || finished) return;
+        if (!slow || !text || !button || finished || window.ip0Legacy) return;
         const seconds = Math.floor(performance.now() / 1000);
         if (failed) text.textContent = "请检查网络后";
         else if (seconds >= 15) text.textContent = `已等待 ${seconds} 秒，网络可能不太稳定`;
@@ -172,7 +190,7 @@
       }
       try {
         new PerformanceObserver((list) => list.getEntries().forEach((entry) => loaded(entry.name))).observe({ type: "resource", buffered: true });
-      } catch {}
+      } catch (error) {}
 
       if (css) {
         const sheet = document.createElement("link");
@@ -212,7 +230,7 @@
       <span class="boot-orbit"><span class="boot-dot"></span><span class="boot-dot"></span><span class="boot-dot"></span></span>
       <b class="boot-word">ip<i>0</i></b>
     </div>
-    <p class="boot-title">正在连接检测节点</p>
+    <p class="boot-title" id="boot-title">正在连接检测节点</p>
     <div class="boot-bar" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12"><span id="boot-fill"></span></div>
     <p class="boot-step" id="boot-step" role="status">页面已送达，正在加载样式</p>
     <p class="boot-slow" id="boot-slow" hidden><span id="boot-wait"></span> <button type="button" id="boot-reload" hidden>重新加载</button></p>
