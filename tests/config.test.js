@@ -167,11 +167,11 @@ test("the inline script avoids syntax that old browsers cannot parse", () => {
 });
 
 test("the speed integration grants only provider-scoped network permissions", () => {
-  assert.deepEqual(directive("frame-src"), ["'self'", "https://openspeedtest.com/speedtest"]);
+  assert.deepEqual(directive("frame-src"), ["'self'"]);
   assert.deepEqual(directive("worker-src"), ["'self'"]);
   assert.ok(!csp.includes("https://speed.cloudflare.com/__results"));
   assert.ok(!csp.includes("measurement-lab.org") && !csp.includes("locate.measurementlab.net"));
-  assert.match(policyFor("/vendor/ndt7-0.1.5/ip0-worker.js"), /connect-src https:\/\/locate\.measurementlab\.net\/v2\/nearest\/ndt\/ndt7;/);
+  assert.match(policyFor("/vendor/ndt7-0.1.5/ip0-worker-v2.js"), /connect-src https:\/\/locate\.measurementlab\.net\/v2\/nearest\/ndt\/ndt7;/);
   for (const kind of ["download", "upload"]) {
     assert.match(policyFor(`/vendor/ndt7-0.1.5/ndt7-${kind}-worker.js`), /connect-src wss:\/\/\*\.measurement-lab\.org$/);
   }

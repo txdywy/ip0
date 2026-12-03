@@ -222,3 +222,33 @@ h3 { font-size: 1rem; }
 .speed-metrics dt { font-size: .8rem; }
 .speed-metrics dd { margin: .2rem 0 0; font-variant-numeric: tabular-nums; font-weight: 700; }
 .speed-frame { display: block; width: 100%; height: 400px; min-width: 0; margin-top: .65rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--card); }
+
+.speed-runway { margin-top: .9rem; padding: .8rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--card); }
+.speed-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; padding: 0; margin: 0 0 .6rem; list-style: none; }
+.speed-steps li { min-width: 0; padding: .35rem .15rem; text-align: center; border-radius: .45rem; background: var(--chip); color: var(--chip-ink); font-size: .8rem; font-weight: 650; }
+.speed-steps li span { display: inline-block; margin-right: .1rem; font: .72rem var(--mono); }
+.speed-steps li[aria-current="step"] { background: var(--ok); color: var(--ok-ink); box-shadow: inset 0 0 0 1px var(--accent); }
+.speed-steps li[data-passed] { color: var(--ok-ink); }
+.speed-track { height: 6px; border-radius: 99px; overflow: hidden; background: var(--chip); }
+.speed-track > span { display: block; height: 100%; width: var(--speed-progress, 0%); border-radius: inherit; background: var(--accent); transition: width .24s ease-out; }
+.speed-card[data-speed-state="running"] .speed-track > span {
+  background: linear-gradient(105deg, var(--accent) 25%, var(--hero-line) 48%, var(--accent) 71%);
+  background-size: 180% 100%;
+  animation: speed-flow 1.25s linear infinite;
+}
+.speed-card[data-speed-state="partial"] .speed-track > span { background: var(--warn-ink); }
+.speed-card[data-speed-state="error"] .speed-track > span,
+.speed-card[data-speed-state="stopped"] .speed-track > span { opacity: .55; }
+@keyframes speed-flow { from { background-position: 120% 0; } to { background-position: -80% 0; } }
+.speed-runway .speed-status { min-height: 1.45em; margin-bottom: 0; }
+.speed-dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.speed-dashboard > .speed-main-metric { border: 1px solid var(--line); color: var(--ink); background: var(--card); padding: .75rem; }
+.speed-main-metric dd { font: 750 clamp(1.15rem, 5vw, 1.9rem) / 1.15 var(--mono); }
+.speed-main-metric dd small { font-size: .7rem; color: var(--muted); white-space: nowrap; }
+.speed-dashboard-actions { margin-top: .85rem; }
+.speed-card[data-speed-engine="ookla"] .speed-frame { height: 650px; }
+@media (prefers-reduced-motion: reduce) {
+  .speed-track > span, .speed-card[data-speed-state="running"] .speed-track > span { animation: none; transition: none; }
+}
+.speed-link { display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; text-decoration: none; }
+.speed-metrics dd[data-speed-upload-note] { font-weight: 450; }
