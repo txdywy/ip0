@@ -27,6 +27,7 @@ const waitCopy = {
 };
 const waitDelayMs = 6500;
 const traceLength = 14;
+const traceToneCount = 4;
 const ndtNominalSeconds = 10;
 const signalLabels = {
   idle: "信号轨迹",
@@ -102,7 +103,14 @@ function paintTrace(run) {
     const sample = run.samples[i];
     bar.toggleAttribute("data-sample", sample !== undefined);
     bar.toggleAttribute("data-latest", i === activeLength - 1);
-    if (sample !== undefined) bar.style.setProperty("--speed-sample", (0.13 + 0.82 * Math.sqrt(sample / ceiling)).toFixed(3));
+    if (sample === undefined) {
+      bar.removeAttribute("data-tone");
+      bar.style.removeProperty("--speed-sample");
+      continue;
+    }
+    // Keep a sample's tone stable when the bounded history scrolls.
+    bar.dataset.tone = (run.sampleCount - activeLength + i) % traceToneCount;
+    bar.style.setProperty("--speed-sample", (0.13 + 0.82 * Math.sqrt(sample / ceiling)).toFixed(3));
   }
 }
 
@@ -119,6 +127,7 @@ function appendSamples(run, incoming) {
   if (active !== run) return;
   const usable = incoming.filter((value) => Number.isFinite(value) && value > 0);
   if (!usable.length) return;
+  run.sampleCount += usable.length;
   run.samples = [...run.samples, ...usable].slice(-traceLength);
   paintTrace(run);
   setSignal(run.card, "live");
@@ -310,16 +319,9 @@ function ndt7(run) {
 async function start(card) {
   if (!card.open || active) return;
   if (card.dataset.speedEngine === "ndt7") {
-    const consent = card.querySelector("[data-speed-consent]");
-    if (!consent.checked) {
-      setStatus(card, "请先确认已阅读并同意 M-Lab 的数据说明。");
-      consent.focus();
-      return;
-    }
-    consent.checked = false;
     card.querySelector("[data-speed-upload-note]").hidden = true;
   }
-  const run = active = { card, stop: () => {}, progress: 0, samples: [] };
+  const run = active = { card, stop: () => {}, progress: 0, samples: [], sampleCount: 0 };
   updateButtons();
   for (const output of card.querySelectorAll("[data-speed-value]")) output.textContent = "—";
   setSpeedState(card, "running");
@@ -334,7 +336,10 @@ async function start(card) {
 }
 
 for (const card of cards) {
-  card.querySelector("[data-speed-start]").addEventListener("click", () => start(card));
+  card.querySelector("[data-speed-start]").addEventListener("click", (event) => {
+    // NDT7 publishes test data; do not treat synthetic clicks as consent.
+    if (card.dataset.speedEngine !== "ndt7" || event.isTrusted) start(card);
+  });
   const stop = card.querySelector("[data-speed-stop]");
   stop.addEventListener("click", () => {
     if (active?.card === card) end(active, "已停止", "stopped");

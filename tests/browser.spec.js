@@ -678,6 +678,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
   await expect(card).toHaveAttribute("data-speed-feed", "waiting");
   await expect(card.locator(".speed-trace [data-sample]")).toHaveCount(0);
+  await expect(trace.locator("[data-tone]")).toHaveCount(0);
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e, "::after").animationName)).toBe("speed-shimmer");
   await expect(card.locator("[data-speed-wait]")).toBeEmpty();
   await page.clock.fastForward(6600);
@@ -694,9 +695,18 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
-  await expect(card.locator(".speed-trace [data-sample]")).toHaveCount(1);
+  const trace = card.locator("[data-speed-trace]");
+  const chartWidths = await trace.evaluate(e => [e.getBoundingClientRect().width, e.closest(".speed-signal").getBoundingClientRect().width]);
+  expect(chartWidths[0]).toBeGreaterThan(chartWidths[1] * .95);
+  await expect(trace.locator("[data-sample]")).toHaveCount(1);
+  await expect(trace.locator("[data-sample]")).toHaveAttribute("data-tone", "0");
+  await expect(trace.locator("[data-tone]")).toHaveCount(1);
   await expect(card).toHaveAttribute("data-speed-feed", "live");
   await expect(bar).toHaveAttribute("aria-valuenow", "38");
+  await page.evaluate(() => window.fixtureSpeed.sample());
+  const samples = trace.locator("[data-sample]");
+  await expect(samples.nth(1)).toHaveAttribute("data-tone", "1");
+  expect(await samples.evaluateAll(elements => new Set(elements.map(e => getComputedStyle(e).backgroundImage)).size)).toBe(2);
   await card.locator("[data-speed-stop]").click();
   expect(await page.evaluate(() => window.fixtureSpeed.stopped)).toBe(true);
   await expect(card).toHaveAttribute("data-speed-state", "stopped");
@@ -717,6 +727,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(card.locator("[data-speed-status]")).toContainText("正在测空载延迟");
   await expect(bar).toHaveCSS("height", "8px");
   await expect(bar.locator(".speed-track-fill")).toHaveCSS("transition-duration", "0s");
+  await expect(trace.locator("b").first()).toHaveCSS("transition-duration", "0s");
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e,"::after").animationName)).toBe("none");
   await page.evaluate(() => { window.fixtureSpeed.phase(5, "upload"); window.fixtureSpeed.fail(); });
   await expect(card).toHaveAttribute("data-speed-state", "partial");
@@ -724,7 +735,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
 });
 
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
-  await useFixtures(context);
+  const hits = await useFixtures(context);
   await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v3.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
@@ -740,8 +751,13 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   await mainDone(page);
   const card = page.locator('[data-speed-engine="ndt7"]');
   await card.locator("summary").click();
-  await card.locator("[data-speed-consent]").check();
-  await card.locator("[data-speed-start]").click();
+  const start = card.getByRole("button", { name: "同意并开始测速" });
+  await expect(start).toHaveAccessibleDescription(/M-Lab 会收集并公开本次的公网 IP 和测量结果/);
+  await expect(card.getByRole("checkbox")).toHaveCount(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v3.js")).toBe(0);
+  await start.evaluate(button => button.click());
+  await expect(card.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
+  await start.click();
   const bar = card.getByRole("progressbar");
   await expect(card.locator('[data-speed-step="connect"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
