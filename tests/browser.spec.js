@@ -703,14 +703,16 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(trace.locator("[data-tone]")).toHaveCount(1);
   await expect(card).toHaveAttribute("data-speed-feed", "live");
   await expect(bar).toHaveAttribute("aria-valuenow", "38");
+  await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   const samples = trace.locator("[data-sample]");
   await expect(samples.nth(1)).toHaveAttribute("data-tone", "1");
   expect(await samples.evaluateAll(elements => new Set(elements.map(e => getComputedStyle(e).backgroundImage)).size)).toBe(2);
+  await expect(bar).toHaveAttribute("aria-valuenow", "41");
   await card.locator("[data-speed-stop]").click();
   expect(await page.evaluate(() => window.fixtureSpeed.stopped)).toBe(true);
   await expect(card).toHaveAttribute("data-speed-state", "stopped");
-  await expect(bar).toHaveAttribute("aria-valuenow", "38");
+  await expect(bar).toHaveAttribute("aria-valuenow", "41");
   await expect(trace.locator("[data-sample], [data-tone]")).toHaveCount(0);
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e,"::after").animationName)).toBe("none");
   await page.evaluate(() => window.fixtureSpeed.finish());
