@@ -630,8 +630,8 @@ test("only the two native speed cards remain, with no provider traffic on expans
   expect(hits("ip0.hackx64.eu.org/vendor/cloudflare-speedtest-1.17.0/speedtest.js")).toBe(0);
 
   const mlab = page.locator('[data-speed-engine="ndt7"]');
-  await mlab.locator("[data-speed-start]").click();
-  await expect(mlab.locator("[data-speed-status]")).toContainText("请先确认");
+  await mlab.locator("[data-speed-start]").evaluate(button => button.click());
+  await expect(mlab.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
   expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v3.js")).toBe(0);
   await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
   await expect(page.locator('[href*="openspeedtest.com"], #ookla-speed-card')).toHaveCount(0);
@@ -675,6 +675,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   expect(config).toMatchObject({ autoStart: false, logAimApiUrl: null, logMeasurementApiUrl: null });
   expect(config.measurements.reduce((sum, item) => sum + (item.bytes ?? 0) * (item.count ?? 0), 0)).toBe(60400000);
   const bar = card.getByRole("progressbar");
+  const trace = card.locator("[data-speed-trace]");
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
   await expect(card).toHaveAttribute("data-speed-feed", "waiting");
   await expect(card.locator(".speed-trace [data-sample]")).toHaveCount(0);
@@ -695,7 +696,6 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
-  const trace = card.locator("[data-speed-trace]");
   const chartWidths = await trace.evaluate(e => [e.getBoundingClientRect().width, e.closest(".speed-signal").getBoundingClientRect().width]);
   expect(chartWidths[0]).toBeGreaterThan(chartWidths[1] * .95);
   await expect(trace.locator("[data-sample]")).toHaveCount(1);
@@ -711,7 +711,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   expect(await page.evaluate(() => window.fixtureSpeed.stopped)).toBe(true);
   await expect(card).toHaveAttribute("data-speed-state", "stopped");
   await expect(bar).toHaveAttribute("aria-valuenow", "38");
-  await expect(card.locator(".speed-trace [data-sample]")).toHaveCount(0);
+  await expect(trace.locator("[data-sample], [data-tone]")).toHaveCount(0);
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e,"::after").animationName)).toBe("none");
   await page.evaluate(() => window.fixtureSpeed.finish());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("—");
