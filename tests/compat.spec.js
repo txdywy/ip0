@@ -62,6 +62,10 @@ async function expectNoHorizontalScroll(page) {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
+// Firefox cannot route a service worker's own requests, so a registered worker would fetch
+// the live site instead of these fixtures; the repeat-visit worker has its own tests.
+test.use({ serviceWorkers: "block" });
+
 test.beforeEach(async ({ context }) => {
   await serve(context);
 });
