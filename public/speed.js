@@ -26,6 +26,17 @@ const waitCopy = {
   upload: "上传阶段仍在采样，结束后会显示本次结果。",
 };
 const waitDelayMs = 6500;
+const traceLength = 14;
+const ndtNominalSeconds = 10;
+const signalLabels = {
+  idle: "信号轨迹",
+  waiting: "等待样本",
+  live: "实时采样",
+  success: "本次采样",
+  partial: "已取得样本",
+  error: "未完成",
+  stopped: "已停止",
+};
 const badges = {
   running: ["测速中", "speed-running"],
   success: ["已完成", "success"],
@@ -73,25 +84,67 @@ function setWait(run, message = "") {
   if (wait.textContent !== message) wait.textContent = message;
 }
 
+function setSignal(card, mode) {
+  card.dataset.speedFeed = mode;
+  const label = card.querySelector("[data-speed-signal-label]");
+  if (label.textContent !== signalLabels[mode]) label.textContent = signalLabels[mode];
+}
+
+function paintTrace(run) {
+  const trace = run.card.querySelector("[data-speed-trace]");
+  // Create the small fixed row once; empty cells never impersonate samples.
+  if (!trace.firstElementChild) {
+    trace.append(...Array.from({ length: traceLength }, () => document.createElement("b")));
+  }
+  const activeLength = run.samples.length;
+  const ceiling = Math.max(1, ...run.samples);
+  for (const [i, bar] of [...trace.children].entries()) {
+    const sample = run.samples[i];
+    bar.toggleAttribute("data-sample", sample !== undefined);
+    bar.toggleAttribute("data-latest", i === activeLength - 1);
+    if (sample !== undefined) bar.style.setProperty("--speed-sample", (0.13 + 0.82 * Math.sqrt(sample / ceiling)).toFixed(3));
+  }
+}
+
+function setWaitTimer(run) {
+  clearTimeout(run.waitTimer);
+  setWait(run);
+  const phase = run.phase;
+  run.waitTimer = setTimeout(() => {
+    if (active === run && run.phase === phase) setWait(run, waitCopy[phase]);
+  }, waitDelayMs);
+}
+
+function appendSamples(run, incoming) {
+  if (active !== run) return;
+  const usable = incoming.filter((value) => Number.isFinite(value) && value > 0);
+  if (!usable.length) return;
+  run.samples = [...run.samples, ...usable].slice(-traceLength);
+  paintTrace(run);
+  setSignal(run.card, "live");
+  setWaitTimer(run);
+}
+
 function setRunPhase(run, phase, within = 0) {
   if (active !== run) return;
   const { card } = run;
   const phases = enginePhases[card.dataset.speedEngine];
   const index = phases.indexOf(phase);
   if (index >= 0) {
-    const pct = Math.round(100 * (index + within) / phases.length);
-    const label = phaseLabels[phase];
-    setProgress(card, pct, `第 ${index + 1} 阶段，共 ${phases.length} 阶段：${label}`);
+    const pct = Math.min(99, Math.round(100 * (index + within) / phases.length));
+    if (pct >= run.progress) {
+      run.progress = pct;
+      setProgress(card, pct, `第 ${index + 1} 阶段，共 ${phases.length} 阶段：${phaseLabels[phase]}`);
+    }
   }
   if (run.phase === phase) return;
   run.phase = phase;
+  run.samples = [];
+  paintTrace(run);
+  setSignal(card, "waiting");
   setPhase(card, phase);
   setStatus(card, index >= 0 ? phaseLabels[phase] + "…" : "正在准备测速…");
-  clearTimeout(run.waitTimer);
-  setWait(run);
-  run.waitTimer = setTimeout(() => {
-    if (active === run && run.phase === phase) setWait(run, waitCopy[phase]);
-  }, waitDelayMs);
+  setWaitTimer(run);
 }
 
 function updateButtons() {
@@ -112,10 +165,13 @@ function end(run, message, state = "error") {
   setWait(run);
   run.stop();
   setSpeedState(card, state);
+  setSignal(card, state);
   setProgress(card, state === "success" ? 100 : undefined, message);
   if (state === "success") setPhase(card, null, true);
   else card.querySelector("[aria-current=step]")?.removeAttribute("aria-current");
-  if (state === "stopped") {
+  if (state === "stopped" || state === "error") {
+    run.samples = [];
+    paintTrace(run);
     for (const output of card.querySelectorAll("[data-speed-value]")) output.textContent = "—";
   }
   setStatus(card, message);
@@ -123,7 +179,7 @@ function end(run, message, state = "error") {
   if (restoreFocus && card.open) card.querySelector("[data-speed-start]").focus({ preventScroll: true });
 }
 
-function renderMetrics(card, metrics) {
+function renderMetrics(card, metrics, final = false) {
   let count = 0;
   const outputs = [...card.querySelectorAll("[data-speed-value]")];
   for (const output of outputs) {
@@ -135,14 +191,14 @@ function renderMetrics(card, metrics) {
       const next = speedNumber.format(value);
       if (output.textContent !== next) output.textContent = next;
       count++;
-    }
+    } else if (final) output.textContent = "—";
   }
   return { count, total: outputs.length };
 }
 
 function show(run, metrics, partial = false, partialMessage = "测试结束，部分指标未取得。") {
   if (active !== run) return;
-  const { count, total } = renderMetrics(run.card, metrics);
+  const { count, total } = renderMetrics(run.card, metrics, true);
   if (!count) end(run, "未取得结果，请检查网络后重试。");
   else if (partial || count !== total) end(run, partialMessage, "partial");
   else end(run, "测试完成", "success");
@@ -151,6 +207,12 @@ function show(run, metrics, partial = false, partialMessage = "测试结束，�
 function cloudflareMetrics(results) {
   const result = results.getSummary();
   return { ...result, download: result.download / 1e6, upload: result.upload / 1e6 };
+}
+
+function cloudflarePoints(results, type) {
+  if (type === "latency") return results.getUnloadedLatencyPoints?.() ?? [];
+  const list = type === "download" ? results.getDownloadBandwidthPoints?.() : results.getUploadBandwidthPoints?.();
+  return (list ?? []).map(({ bps }) => bps / 1e6);
 }
 
 async function cloudflare(run) {
@@ -171,6 +233,20 @@ async function cloudflare(run) {
   });
   let frame;
   let lastPaint = -Infinity;
+  let phaseConfig;
+  let handled = 0;
+  const render = (results) => {
+    if (!phaseConfig || active !== run) return;
+    renderMetrics(run.card, cloudflareMetrics(results));
+    const { type, round, groupSize, initial, expected } = phaseConfig;
+    const points = cloudflarePoints(results, type);
+    if (points.length > handled) {
+      appendSamples(run, points.slice(handled));
+      handled = points.length;
+    }
+    const batchFraction = Math.min(.97, Math.max(0, (points.length - initial) / expected));
+    setRunPhase(run, type, (round + batchFraction) / groupSize);
+  };
   run.stop = () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     engine.pause();
@@ -178,21 +254,27 @@ async function cloudflare(run) {
   engine.onPhaseChange = ({ measurementId, measurement }) => {
     const type = measurement.type;
     const groupSize = measurements.filter((m) => m.type === type).length;
-    if (!groupSize) return;
+    if (!groupSize || active !== run) return;
     const first = measurements.findIndex((m) => m.type === type);
-    setRunPhase(run, type, Math.min(1, Math.max(0, (measurementId - first) / groupSize)));
+    const changedType = phaseConfig?.type !== type;
+    const initial = cloudflarePoints(engine.results, type).length;
+    const round = Math.max(0, measurementId - first);
+    phaseConfig = { type, groupSize, round, initial, expected: measurement.numPackets || measurement.count || (type === "latency" ? 8 : 2) };
+    if (changedType) handled = 0;
+    setRunPhase(run, type, round / groupSize);
   };
   engine.onResultsChange = () => {
     const now = performance.now();
-    if (active !== run || frame !== undefined || now - lastPaint < 375) return;
+    if (active !== run || frame !== undefined || now - lastPaint < 300) return;
     lastPaint = now;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      if (active === run) renderMetrics(run.card, cloudflareMetrics(engine.results));
+      render(engine.results);
     });
   };
   engine.onFinish = (results) => {
     if (active !== run) return;
+    render(results);
     const error = results.raw?.error;
     const note = error?.includes("abortTestDuration") ? "已到测试时限，显示已完成的样本。" :
       error ? "测试提前结束，显示已完成的样本。" : undefined;
@@ -202,7 +284,7 @@ async function cloudflare(run) {
 }
 
 function ndt7(run) {
-  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v2.js", import.meta.url));
+  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v3.js", import.meta.url));
   const timer = setTimeout(() => end(run, "测试超时，请重试。"), 42000);
   run.stop = () => { clearTimeout(timer); worker.terminate(); };
   worker.onmessage = ({ data }) => {
@@ -211,6 +293,15 @@ function ndt7(run) {
       run.card.querySelector("[data-speed-upload-note]").hidden = data.uploadSource !== "client";
       show(run, data.metrics, data.partial);
     } else if (ndtPhases.has(data.status)) setRunPhase(run, ndtPhases.get(data.status));
+    else if (data.sample?.direction === run.phase) {
+      const { direction, mbps, elapsed } = data.sample;
+      if (!Number.isFinite(mbps) || mbps <= 0 || !Number.isFinite(elapsed) || elapsed <= 0) return;
+      // The client sample clock covers the protocol's nominal ten-second transfer.
+      // Cap the phase until the worker actually completes or advances.
+      setRunPhase(run, direction, Math.min(.94, elapsed / ndtNominalSeconds));
+      appendSamples(run, [mbps]);
+      renderMetrics(run.card, { [direction]: mbps });
+    }
   };
   worker.onerror = () => end(run, "M-Lab 测速未能开始，请重试。");
   worker.postMessage(null);
@@ -228,7 +319,7 @@ async function start(card) {
     consent.checked = false;
     card.querySelector("[data-speed-upload-note]").hidden = true;
   }
-  const run = active = { card, stop: () => {} };
+  const run = active = { card, stop: () => {}, progress: 0, samples: [] };
   updateButtons();
   for (const output of card.querySelectorAll("[data-speed-value]")) output.textContent = "—";
   setSpeedState(card, "running");

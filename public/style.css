@@ -219,23 +219,46 @@ h3 { font-size: 1rem; }
 .speed-consent { display: flex; gap: .5rem; align-items: center; min-height: 44px; font-size: .875rem; cursor: pointer; }
 .speed-consent input { flex: none; accent-color: var(--accent); }
 
-.speed-runway { margin-block: .85rem .75rem; padding: .85rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--card); }
-.speed-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; padding: 0; margin: 0 0 .7rem; list-style: none; }
-.speed-steps li { display: flex; align-items: center; justify-content: center; gap: .38rem; padding: .35rem .15rem; min-width: 0; border-radius: .45rem; background: var(--chip); color: var(--chip-ink); font-size: .8rem; font-weight: 650; transition: background-color .35s ease, color .35s ease; }
-.speed-steps li span { inline-size: .45rem; block-size: .45rem; flex: none; border-radius: 100%; background: currentColor; opacity: .45; }
-.speed-steps li[data-passed], .speed-steps li[aria-current="step"] { background: var(--ok); color: var(--ok-ink); }
-.speed-steps li[data-passed] span { opacity: 1; }
-.speed-steps li[aria-current="step"] { box-shadow: inset 0 0 0 1px var(--accent); }
-.speed-card[data-speed-state="running"] .speed-steps li[aria-current="step"] span { animation: speed-breathe 2.8s ease-in-out infinite alternate; }
-@keyframes speed-breathe { from { opacity: .5; } to { opacity: 1; } }
 
-.speed-track { height: 7px; border-radius: 99px; overflow: hidden; background: repeating-linear-gradient(to right, var(--chip) 0 calc(33.333% - 1px), var(--line) calc(33.333% - 1px) 33.333%); }
-.speed-track > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--accent); transform: scaleX(var(--speed-scale, 0)); transform-origin: left; transition: transform .52s cubic-bezier(.22,.75,.26,1), opacity .3s ease; }
-.speed-track[aria-valuenow="0"] > span { transition: none; }
-.speed-card[data-speed-state="partial"] .speed-track > span { background: var(--warn-ink); }
-.speed-card:is([data-speed-state="error"], [data-speed-state="stopped"]) .speed-track > span { opacity: .55; }
-.speed-status { min-height: 1.45em; margin: .65rem 0 0; font-weight: 600; color: var(--ink); }
-.speed-wait { min-height: 2.65em; margin: .15rem 0 0; line-height: 1.35; font-size: .8rem; }
+/* The moving wash is activity, not measured progress. The fill is data-driven. */
+.speed-runway {
+  --signal-accent: #276f9c; --signal-low: #e6edf6; --signal-mid: #6a8ec2;
+  padding: .88rem; margin-block: .85rem .75rem; border: 1px solid var(--line); border-radius: .9rem;
+  background: radial-gradient(ellipse at 100% 0%, #edf1ff 0, transparent 62%), var(--card);
+}
+@media (prefers-color-scheme: dark) {
+  .speed-runway { --signal-accent: #80c7f0; --signal-low: #243649; --signal-mid: #6f91dd;
+    background: radial-gradient(ellipse at 100% 0%, #202e50 0, transparent 64%), var(--card); }
+}
+.speed-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .32rem; padding: 0; margin: 0 0 .72rem; list-style: none; }
+.speed-steps li { display: flex; align-items: center; justify-content: center; gap: .4rem; padding: .4rem .2rem; min-width: 0; border: 1px solid transparent; border-radius: .54rem; background: var(--chip); color: var(--chip-ink); font-size: .8rem; font-weight: 650; transition: background .32s ease, color .32s ease, border-color .32s ease; }
+.speed-steps li span { inline-size: .38rem; block-size: .38rem; flex: none; border-radius: 100%; background: currentColor; opacity: .46; }
+.speed-steps li[data-passed], .speed-steps li[aria-current="step"] { color: var(--signal-accent); }
+.speed-steps li[data-passed] span { opacity: 1; }
+.speed-steps li[aria-current="step"] { background: var(--signal-low); border-color: var(--signal-mid); }
+.speed-steps li[aria-current="step"] span { opacity: 1; }
+
+.speed-track { position: relative; isolation: isolate; height: 8px; border-radius: 99px; overflow: hidden; background: var(--signal-low); }
+.speed-track-fill, .speed-track-buffer { position: absolute; inset: 0; border-radius: inherit; }
+.speed-track-fill { transform: scaleX(var(--speed-scale, 0)); transform-origin: left; background: linear-gradient(90deg, #647bc9, #4184b8 54%, #26a994); transition: transform .58s cubic-bezier(.2,.7,.25,1), opacity .28s ease; }
+.speed-track[aria-valuenow="0"] > .speed-track-fill { transition: none; }
+.speed-track-buffer { opacity: 0; overflow: hidden; transition: opacity .24s ease; }
+.speed-track-buffer::after { content: ""; position: absolute; inset: 0 -47%; background: linear-gradient(90deg, transparent 29%, var(--signal-mid) 50%, transparent 71%); }
+.speed-card[data-speed-state="running"] .speed-track-buffer { opacity: .48; }
+.speed-card[data-speed-state="running"] .speed-track-buffer::after { animation: speed-shimmer 2.7s ease-in-out infinite alternate; }
+.speed-card[data-speed-feed="live"] .speed-track-buffer { opacity: .25; }
+@keyframes speed-shimmer { from { transform: translateX(-27%); } to { transform: translateX(27%); } }
+.speed-card[data-speed-state="partial"] .speed-track-fill { background: var(--warn-ink); }
+.speed-card:is([data-speed-state="error"], [data-speed-state="stopped"]) .speed-track-fill { opacity: .48; }
+
+.speed-signal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4.15rem, .42fr); gap: .7rem; margin-top: .76rem; align-items: center; }
+.speed-status { min-height: 1.45em; margin: 0; font-weight: 650; color: var(--ink); }
+.speed-wait { min-height: 2.65em; margin: .24rem 0 0; line-height: 1.35; font-size: .78rem; }
+.speed-signal-viz { min-width: 0; text-align: right; color: var(--muted); font-size: .68rem; white-space: nowrap; }
+.speed-trace { height: 2rem; display: grid; align-items: end; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; direction: ltr; border-bottom: 1px solid var(--line); margin-bottom: .23rem; }
+.speed-trace b { height: 100%; display: block; border-radius: 3px 3px 0 0; background: linear-gradient(0deg, var(--signal-mid), var(--signal-accent)); opacity: 0; transform: scaleY(.07); transform-origin: bottom; transition: transform .36s ease-out, opacity .26s ease; }
+.speed-trace b[data-sample] { opacity: .67; transform: scaleY(var(--speed-sample)); }
+.speed-trace b[data-latest] { opacity: 1; }
 
 .speed-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin: 0; }
 .speed-metrics > div { padding: .65rem; min-width: 0; background: var(--chip); color: var(--chip-ink); border-radius: .6rem; }
@@ -246,5 +269,6 @@ h3 { font-size: 1rem; }
 .speed-main-metric small { font-size: .68rem; color: var(--muted); white-space: nowrap; }
 .speed-metrics dd[data-speed-upload-note] { font-weight: 450; font-size: .75rem; }
 @media (prefers-reduced-motion: reduce) {
-  .speed-steps li, .speed-card .speed-steps li[aria-current="step"] span, .speed-track > span { animation: none !important; transition: none !important; }
+  .speed-steps li, .speed-track-fill, .speed-track-buffer, .speed-trace b { transition: none; }
+  .speed-card[data-speed-state="running"] .speed-track-buffer::after { animation: none; }
 }

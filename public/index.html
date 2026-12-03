@@ -13,14 +13,14 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.318eedd142.css" as="style">
+  <link rel="preload" href="./assets/style.a6442a9ed3.css" as="style">
   <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
   <link rel="modulepreload" href="./assets/endpoints.9a6d1c2f8d.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <script defer src="./assets/analytics.8b0b225297.js"></script>
   <script type="module" src="./assets/app.d9e149eaef.js"></script>
-  <script type="module" src="./assets/speed.90db503330.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.318eedd142.css"></noscript>
+  <script type="module" src="./assets/speed.0c369cc185.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.a6442a9ed3.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -342,9 +342,17 @@
               <li data-speed-step="download"><span aria-hidden="true"></span>下载</li>
               <li data-speed-step="upload"><span aria-hidden="true"></span>上传</li>
             </ol>
-            <div class="speed-track" data-speed-progress role="progressbar" aria-label="Cloudflare 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span></span></div>
-            <p class="hint speed-status" data-speed-status role="status">准备好后，点击开始。</p>
-            <p class="hint speed-wait" data-speed-wait role="status"></p>
+            <div class="speed-track" data-speed-progress role="progressbar" aria-label="Cloudflare 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span class="speed-track-buffer"></span><span class="speed-track-fill"></span></div>
+            <div class="speed-signal">
+              <div class="speed-signal-copy">
+                <p class="hint speed-status" data-speed-status role="status">准备好后，点击开始。</p>
+                <p class="hint speed-wait" data-speed-wait role="status"></p>
+              </div>
+              <div class="speed-signal-viz" aria-hidden="true">
+                <div class="speed-trace" data-speed-trace></div>
+                <span data-speed-signal-label>信号轨迹</span>
+              </div>
+            </div>
           </div>
           <dl class="speed-metrics speed-dashboard">
             <div class="speed-main-metric"><dt>下载</dt><dd><span data-speed-value="download">—</span> <small>Mbps</small></dd></div>
@@ -369,9 +377,17 @@
               <li data-speed-step="download"><span aria-hidden="true"></span>下载</li>
               <li data-speed-step="upload"><span aria-hidden="true"></span>上传</li>
             </ol>
-            <div class="speed-track" data-speed-progress role="progressbar" aria-label="M-Lab NDT7 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span></span></div>
-            <p class="hint speed-status" data-speed-status role="status">同意数据说明后，可手动开始。</p>
-            <p class="hint speed-wait" data-speed-wait role="status"></p>
+            <div class="speed-track" data-speed-progress role="progressbar" aria-label="M-Lab NDT7 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span class="speed-track-buffer"></span><span class="speed-track-fill"></span></div>
+            <div class="speed-signal">
+              <div class="speed-signal-copy">
+                <p class="hint speed-status" data-speed-status role="status">同意数据说明后，可手动开始。</p>
+                <p class="hint speed-wait" data-speed-wait role="status"></p>
+              </div>
+              <div class="speed-signal-viz" aria-hidden="true">
+                <div class="speed-trace" data-speed-trace></div>
+                <span data-speed-signal-label>信号轨迹</span>
+              </div>
+            </div>
           </div>
           <dl class="speed-metrics speed-dashboard">
             <div class="speed-main-metric"><dt>下载</dt><dd><span data-speed-value="download">—</span> <small>Mbps</small></dd></div>
