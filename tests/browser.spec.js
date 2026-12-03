@@ -612,16 +612,16 @@ test("latency detail text keeps accessible contrast in both themes", async ({ co
   }
 });
 
-test("speed cards wait for explicit clicks and OpenSpeedTest is an external link", async ({ context, page }) => {
+test("only the two native speed cards remain, with no provider traffic on expansion", async ({ context, page }) => {
   const hits = await useFixtures(context);
   await page.setViewportSize({ width: 320, height: 600 });
   await open(page);
   await mainDone(page);
   const cards = page.locator(".speed-card");
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(2);
   await expect(page.locator(".speed-card[open]")).toHaveCount(0);
   for (const summary of await cards.locator("summary").all()) await summary.click();
-  await expect(page.locator(".speed-card[open]")).toHaveCount(3);
+  await expect(page.locator(".speed-card[open]")).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   expect(hits("speed.cloudflare.com/__down")).toBe(0);
   expect(hits("locate.measurementlab.net/v2/nearest/ndt/ndt7")).toBe(0);
@@ -631,13 +631,11 @@ test("speed cards wait for explicit clicks and OpenSpeedTest is an external link
 
   const mlab = page.locator('[data-speed-engine="ndt7"]');
   await mlab.locator("[data-speed-start]").click();
-  await expect(mlab.locator("[role=status]")).toContainText("请先确认");
+  await expect(mlab.locator("[data-speed-status]")).toContainText("请先确认");
   expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v2.js")).toBe(0);
   await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
-  const ost = page.locator("[data-speed-external]");
-  await expect(ost.getByRole("link")).toHaveAttribute("href", "https://openspeedtest.com/");
-  await expect(ost.getByRole("link")).toHaveAttribute("target", "_blank");
-  await expect(ost.locator("iframe")).toHaveCount(0);
+  await expect(page.locator('[href*="openspeedtest.com"], #ookla-speed-card')).toHaveCount(0);
+  await expect(page.locator(".speed-tests iframe")).toHaveCount(0);
 });
 
 test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents stale changes", async ({ context, page }) => {
@@ -652,54 +650,67 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
         window.fixtureSpeed.sample = () => this.onResultsChange({type:"download"});
         window.fixtureSpeed.finish = () => this.onFinish(this.results);
         window.fixtureSpeed.fail = () => this.onFinish({raw:{error:"Test exceeded abortTestDuration"}, getSummary: () => ({latency: 38})});
+        window.fixtureSpeed.phase(0, "latency");
       }
       pause() { window.fixtureSpeed.stopped = true; }
     }`,
   }));
+  await page.clock.install();
   await open(page);
   await mainDone(page);
   const card = page.locator('[data-speed-engine="cloudflare"]');
   await card.locator("summary").click();
   await card.locator("[data-speed-start]").click();
-  await expect(card.locator("[role=status]")).toContainText("正在测试");
+  await expect(card.locator("[data-speed-status]")).toContainText("正在测空载延迟");
   const config = await page.evaluate(() => window.fixtureSpeed.config);
   expect(config).toMatchObject({ autoStart: false, logAimApiUrl: null, logMeasurementApiUrl: null });
   expect(config.measurements.reduce((sum, item) => sum + (item.bytes ?? 0) * (item.count ?? 0), 0)).toBe(60400000);
   const bar = card.getByRole("progressbar");
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
+  await expect(card.locator("[data-speed-wait]")).toBeEmpty();
+  await page.clock.fastForward(6600);
+  await expect(card.locator("[data-speed-wait]")).toContainText("延迟还在采样");
+  await expect(bar).toHaveAttribute("aria-valuenow", "0");
   await page.evaluate(() => window.fixtureSpeed.phase(1, "download"));
+  await expect(card.locator("[data-speed-wait]")).toBeEmpty();
   await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
-  await expect(bar).toHaveAttribute("aria-valuenow", "11");
+  await expect(bar).toHaveAttribute("aria-valuenow", "33");
   await page.evaluate(() => window.fixtureSpeed.sample());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
   await card.locator("[data-speed-stop]").click();
   expect(await page.evaluate(() => window.fixtureSpeed.stopped)).toBe(true);
   await expect(card).toHaveAttribute("data-speed-state", "stopped");
-  await expect(bar).toHaveAttribute("aria-valuenow", "11");
+  await expect(bar).toHaveAttribute("aria-valuenow", "33");
   await page.evaluate(() => window.fixtureSpeed.finish());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("—");
   await card.locator("[data-speed-start]").click();
-  await expect(card.locator("[role=status]")).toContainText("正在测试");
+  await expect(card.locator("[data-speed-status]")).toContainText("正在测空载延迟");
   await page.evaluate(() => window.fixtureSpeed.finish());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
-  await expect(card.locator("[role=status]")).toHaveText("测试完成");
+  await expect(card.locator("[data-speed-status]")).toHaveText("测试完成");
   await expect(bar).toHaveAttribute("aria-valuenow", "100");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await card.locator("[data-speed-start]").click();
   await expect(card).toHaveAttribute("data-speed-state", "running");
-  await expect(card.locator("[role=status]")).toContainText("正在测试");
-  await expect(bar).toHaveCSS("height", "6px");
-  await expect(bar.locator("span")).toHaveCSS("animation-name", "none");
+  await expect(card.locator("[data-speed-status]")).toContainText("正在测空载延迟");
+  await expect(bar).toHaveCSS("height", "7px");
+  await expect(bar.locator("span")).toHaveCSS("transition-duration", "0s");
+  await expect(card.locator('[aria-current="step"] span')).toHaveCSS("animation-name", "none");
   await page.evaluate(() => { window.fixtureSpeed.phase(5, "upload"); window.fixtureSpeed.fail(); });
   await expect(card).toHaveAttribute("data-speed-state", "partial");
-  await expect(bar).toHaveAttribute("aria-valuenow", "56");
+  await expect(bar).toHaveAttribute("aria-valuenow", "67");
 });
 
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
   await useFixtures(context);
   await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v2.js", (route) => route.fulfill({
     contentType: "text/javascript",
-    body: 'onmessage = () => postMessage({done:true, metrics:{download:15.5, upload:8}, uploadSource:"client", partial:false});',
+    body: `onmessage = () => {
+      postMessage({status:"正在选择 M-Lab 节点…"});
+      setTimeout(() => postMessage({status:"正在测试下载…"}), 550);
+      setTimeout(() => postMessage({status:"正在测试上传…"}), 1150);
+      setTimeout(() => postMessage({done:true, metrics:{download:15.5, upload:8}, uploadSource:"client", partial:false}), 1800);
+    };`,
   }));
   await open(page);
   await mainDone(page);
@@ -707,7 +718,15 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   await card.locator("summary").click();
   await card.locator("[data-speed-consent]").check();
   await card.locator("[data-speed-start]").click();
+  const bar = card.getByRole("progressbar");
+  await expect(card.locator('[data-speed-step="connect"]')).toHaveAttribute("aria-current", "step");
+  await expect(bar).toHaveAttribute("aria-valuenow", "0");
+  await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
+  await expect(bar).toHaveAttribute("aria-valuenow", "33");
+  await expect(card.locator('[data-speed-step="upload"]')).toHaveAttribute("aria-current", "step");
+  await expect(bar).toHaveAttribute("aria-valuenow", "67");
   await expect(card.locator("[data-speed-value=upload]")).toHaveText("8");
+  await expect(bar).toHaveAttribute("aria-valuenow", "100");
   await expect(card.locator("[data-speed-upload-note]")).toBeVisible();
-  await expect(card.locator("[role=status]")).toHaveText("测试完成");
+  await expect(card.locator("[data-speed-status]")).toHaveText("测试完成");
 });

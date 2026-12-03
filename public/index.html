@@ -13,14 +13,14 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.df612f5239.css" as="style">
+  <link rel="preload" href="./assets/style.8c62133282.css" as="style">
   <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
   <link rel="modulepreload" href="./assets/endpoints.9a6d1c2f8d.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <script defer src="./assets/analytics.8b0b225297.js"></script>
   <script type="module" src="./assets/app.d9e149eaef.js"></script>
-  <script type="module" src="./assets/speed.f9ec1a9477.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.df612f5239.css"></noscript>
+  <script type="module" src="./assets/speed.7d8160a40b.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.8c62133282.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -330,20 +330,21 @@
 
     <section class="speed-tests" aria-labelledby="speed-title">
       <h2 id="speed-title">网络测速</h2>
-      <p class="hint">展开不会测速。请选择一项手动开始；不同节点和测试方法的结果不能直接比较。</p>
+      <p class="hint">展开不测速，随时可以停止。两种测试的节点和方法不同，结果不必一致。</p>
       <details class="panel speed-card" data-speed-engine="cloudflare">
         <summary><strong>Cloudflare</strong><span class="status" data-speed-badge>边缘节点</span></summary>
         <div class="speed-body">
-          <p class="hint">测到 Cloudflare 边缘节点的速度、空载延迟和负载延迟。限量估算，数据负载最多约 61 MB，千兆线路不代表峰值。Cloudflare 会收到测试流量和连接 IP。</p>
-          <div class="speed-actions speed-dashboard-actions"><button type="button" class="primary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button></div>
+          <p class="hint speed-about">测到 Cloudflare 边缘节点的速率和延迟。使用约 61 MB 以内的数据负载，结果不代表宽带峰值；对方会看到本次连接 IP。</p>
+          <div class="speed-actions"><button type="button" class="primary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button></div>
           <div class="speed-runway">
             <ol class="speed-steps" aria-label="测速阶段">
-              <li data-speed-step="latency"><span>1</span> 延迟</li>
-              <li data-speed-step="download"><span>2</span> 下载</li>
-              <li data-speed-step="upload"><span>3</span> 上传</li>
+              <li data-speed-step="latency"><span aria-hidden="true"></span>延迟</li>
+              <li data-speed-step="download"><span aria-hidden="true"></span>下载</li>
+              <li data-speed-step="upload"><span aria-hidden="true"></span>上传</li>
             </ol>
             <div class="speed-track" data-speed-progress role="progressbar" aria-label="Cloudflare 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span></span></div>
-            <p class="hint speed-status" data-speed-status role="status">就绪。点击开始测速。</p>
+            <p class="hint speed-status" data-speed-status role="status">准备好后，点击开始。</p>
+            <p class="hint speed-wait" data-speed-wait role="status"></p>
           </div>
           <dl class="speed-metrics speed-dashboard">
             <div class="speed-main-metric"><dt>下载</dt><dd><span data-speed-value="download">—</span> <small>Mbps</small></dd></div>
@@ -356,38 +357,28 @@
         </div>
       </details>
       <details class="panel speed-card" data-speed-engine="ndt7">
-        <summary><strong>M-Lab NDT7</strong><span class="status">单连接</span></summary>
+        <summary><strong>M-Lab NDT7</strong><span class="status" data-speed-badge>单连接</span></summary>
         <div class="speed-body">
-          <p class="hint">测到 M-Lab 所选节点的单连接下载和上传速度。流量取决于网速，使用移动数据时请留意。</p>
+          <p class="hint speed-about">测到 M-Lab 节点的单连接速率。测试流量随网速变化。</p>
           <p class="hint" id="ndt-data-note">M-Lab 会收集并公开本次的公网 IP 和测量结果，并长期保留。<a href="https://www.measurementlab.net/privacy/" target="_blank" rel="noopener noreferrer">数据政策</a></p>
           <label class="speed-consent"><input type="checkbox" data-speed-consent aria-describedby="ndt-data-note">我同意按上述方式提交和公开本次测试数据</label>
-          <div class="speed-actions"><button type="button" class="secondary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止 / 卸载</button></div>
-          <p class="hint speed-status" data-speed-status role="status"></p>
-          <dl class="speed-metrics">
-            <div><dt>下载</dt><dd><span data-speed-value="download">—</span> Mbps</dd></div>
-            <div><dt>上传</dt><dd><span data-speed-value="upload">—</span> Mbps</dd><dd class="hint" data-speed-upload-note hidden>浏览器侧估算</dd></div>
+          <div class="speed-actions"><button type="button" class="primary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button></div>
+          <div class="speed-runway">
+            <ol class="speed-steps" aria-label="测速阶段">
+              <li data-speed-step="connect"><span aria-hidden="true"></span>选点</li>
+              <li data-speed-step="download"><span aria-hidden="true"></span>下载</li>
+              <li data-speed-step="upload"><span aria-hidden="true"></span>上传</li>
+            </ol>
+            <div class="speed-track" data-speed-progress role="progressbar" aria-label="M-Lab NDT7 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span></span></div>
+            <p class="hint speed-status" data-speed-status role="status">同意数据说明后，可手动开始。</p>
+            <p class="hint speed-wait" data-speed-wait role="status"></p>
+          </div>
+          <dl class="speed-metrics speed-dashboard">
+            <div class="speed-main-metric"><dt>下载</dt><dd><span data-speed-value="download">—</span> <small>Mbps</small></dd></div>
+            <div class="speed-main-metric"><dt>上传</dt><dd><span data-speed-value="upload">—</span> <small>Mbps</small></dd><dd class="hint" data-speed-upload-note hidden>浏览器侧估算</dd></div>
           </dl>
         </div>
       </details>
-      <details class="panel speed-card" data-speed-external>
-        <summary><strong>OpenSpeedTest</strong><span class="status">外部测速</span></summary>
-        <div class="speed-body">
-          <p class="hint">官方嵌入按钮实际会跳转到官网。为避免在手机上点了没反应，直接在新标签打开，在官网手动开始测速。</p>
-          <div class="speed-actions"><a class="secondary speed-link" href="https://openspeedtest.com/" target="_blank" rel="noopener noreferrer">打开 OpenSpeedTest 官网 <span aria-hidden="true">↗</span></a></div>
-        </div>
-      </details>
-
-      <template id="ookla-speed-card">
-        <details class="panel speed-card" data-speed-engine="ookla">
-          <summary><strong>Speedtest by Ookla</strong><span class="status">官方嵌入</span></summary>
-          <div class="speed-body">
-            <p class="hint">先加载 Ookla 测速框，再点框内的开始。Ookla 会收到连接 IP 和测速流量。</p>
-            <div class="speed-actions"><button type="button" class="secondary" data-speed-start disabled>加载测速框</button><button type="button" class="secondary" data-speed-stop hidden>关闭测速框</button></div>
-            <p class="hint speed-status" data-speed-status role="status"></p>
-            <div data-speed-frame></div>
-          </div>
-        </details>
-      </template>
     </section>
 
     <details class="panel notes">
