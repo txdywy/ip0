@@ -39,6 +39,8 @@ test("CSP allows every probe and lookup host", () => {
 test("CSP does not keep hosts that are no longer used", () => {
   const used = new Set([
     ...providers.filter((provider) => !["frame", "stun"].includes(provider.request)).map((provider) => new URL(provider.url).origin),
+    "https://speed.cloudflare.com/__down",
+    "https://speed.cloudflare.com/__up",
     ...geoProviders.map((provider) => new URL(provider.url("192.0.2.1")).origin),
   ]);
   const analytics = /google-analytics\.com|googletagmanager\.com|\*\.google\.com|cloudflareinsights\.com/;
@@ -162,4 +164,16 @@ test("the inline script avoids syntax that old browsers cannot parse", () => {
   const code = script.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
   assert.doesNotMatch(code, /\?\.|\?\?|catch\s*\{/);
   assert.match(script, /window\.ip0Legacy = /);
+});
+
+test("the speed integration grants only provider-scoped network permissions", () => {
+  assert.deepEqual(directive("frame-src"), ["'self'", "https://openspeedtest.com/speedtest"]);
+  assert.deepEqual(directive("worker-src"), ["'self'"]);
+  assert.ok(!csp.includes("https://speed.cloudflare.com/__results"));
+  assert.ok(!csp.includes("measurement-lab.org") && !csp.includes("locate.measurementlab.net"));
+  assert.match(policyFor("/vendor/ndt7-0.1.5/ip0-worker.js"), /connect-src https:\/\/locate\.measurementlab\.net\/v2\/nearest\/ndt\/ndt7;/);
+  for (const kind of ["download", "upload"]) {
+    assert.match(policyFor(`/vendor/ndt7-0.1.5/ndt7-${kind}-worker.js`), /connect-src wss:\/\/\*\.measurement-lab\.org$/);
+  }
+  assert.doesNotMatch(policyFor("/probe/"), /speedtest|measurementlab/);
 });

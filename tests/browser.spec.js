@@ -81,7 +81,7 @@ async function useFixtures(context, override = () => undefined, stunAddress = nu
     const key = url.hostname + url.pathname;
     const count = (hits.get(key) ?? 0) + 1;
     hits.set(key, count);
-    if (url.origin === origin && (files.has(url.pathname) || fingerprint.test(url.pathname))) {
+    if (url.origin === origin && (files.has(url.pathname) || fingerprint.test(url.pathname) || /^\/vendor\/[a-z0-9.-]+\/[a-z0-9.-]+\.js$/.test(url.pathname))) {
       const file = files.get(url.pathname) ?? url.pathname.slice(1);
       const headers = Object.fromEntries(sourceHeaders
         .filter(([path]) => path === "/*" || path === url.pathname || (path === "/assets/*" && fingerprint.test(url.pathname)))
@@ -453,7 +453,7 @@ test("shows the loading screen with real progress before styles and scripts arri
   const boot = page.locator("#boot");
   await expect(boot).toBeVisible();
   await expect(page.locator("#boot-step")).toContainText("正在加载样式");
-  await expect(page.locator("#boot-step")).toContainText("/ 5");
+  await expect(page.locator("#boot-step")).toContainText("/ 6");
   await expect(page.locator("h1")).toBeHidden();
   gate.resolve();
   await expect(boot).toHaveCount(0);
@@ -545,7 +545,7 @@ test.describe("repeat visits", () => {
     await expect.poll(() => page.evaluate(async () => {
       const cache = await caches.open("ip0-shell");
       const keys = (await cache.keys()).map((request) => new URL(request.url));
-      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 6;
+      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 7;
     })).toBe(true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -610,4 +610,86 @@ test("latency detail text keeps accessible contrast in both themes", async ({ co
     });
     for (const contrast of contrasts) expect(contrast).toBeGreaterThanOrEqual(4.5);
   }
+});
+
+test("speed cards wait for explicit clicks and unload the provider when closed", async ({ context, page }) => {
+  const hits = await useFixtures(context, ({ hostname, pathname }) => {
+    if (hostname === "openspeedtest.com" && pathname === "/speedtest") {
+      return { contentType: "text/html", body: "<button>Start</button>" };
+    }
+  });
+  await page.setViewportSize({ width: 320, height: 600 });
+  await open(page);
+  await mainDone(page);
+  const cards = page.locator("[data-speed-engine]");
+  await expect(cards).toHaveCount(4);
+  await expect(page.locator("[data-speed-engine][open]")).toHaveCount(0);
+  for (const summary of await cards.locator("summary").all()) await summary.click();
+  await expect(page.locator("[data-speed-engine][open]")).toHaveCount(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  expect(hits("speed.cloudflare.com/__down")).toBe(0);
+  expect(hits("locate.measurementlab.net/v2/nearest/ndt/ndt7")).toBe(0);
+  expect(hits("openspeedtest.com/speedtest")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/cloudflare-speedtest-1.17.0/speedtest.js")).toBe(0);
+
+  const mlab = page.locator('[data-speed-engine="ndt7"]');
+  await mlab.locator("[data-speed-start]").click();
+  await expect(mlab.locator("[role=status]")).toContainText("请先确认");
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker.js")).toBe(0);
+  await expect(page.locator('[data-speed-engine="librespeed"] [data-speed-start]')).toBeDisabled();
+
+  const ost = page.locator('[data-speed-engine="openspeedtest"]');
+  await ost.locator("[data-speed-start]").click();
+  await expect(ost.frameLocator("iframe").getByRole("button", { name: "Start" })).toBeVisible();
+  await expect(mlab.locator("[data-speed-start]")).toBeDisabled();
+  await ost.locator("summary").click();
+  await expect(ost.locator("iframe")).toHaveCount(0);
+  await expect(mlab.locator("[data-speed-start]")).toBeEnabled();
+  expect(hits("openspeedtest.com/speedtest")).toBe(1);
+});
+
+test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents stale changes", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: `export default class {
+      constructor(config) { window.fixtureSpeed = { config, stopped: false }; }
+      play() { window.fixtureSpeed.finish = () => this.onFinish({getSummary: () => ({download: 35600000, upload: 10100000, latency: 10, jitter: 2, downLoadedLatency: 20, upLoadedLatency: 30})}); }
+      pause() { window.fixtureSpeed.stopped = true; }
+    }`,
+  }));
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-start]").click();
+  await expect(card.locator("[role=status]")).toContainText("正在测试");
+  const config = await page.evaluate(() => window.fixtureSpeed.config);
+  expect(config).toMatchObject({ autoStart: false, logAimApiUrl: null, logMeasurementApiUrl: null });
+  expect(config.measurements.reduce((sum, item) => sum + (item.bytes ?? 0) * (item.count ?? 0), 0)).toBe(60400000);
+  await card.locator("[data-speed-stop]").click();
+  expect(await page.evaluate(() => window.fixtureSpeed.stopped)).toBe(true);
+  await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect(card.locator("[data-speed-value=download]")).toHaveText("—");
+  await card.locator("[data-speed-start]").click();
+  await expect(card.locator("[role=status]")).toContainText("正在测试");
+  await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
+  await expect(card.locator("[role=status]")).toHaveText("测试完成");
+});
+
+test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: 'onmessage = () => postMessage({done:true, metrics:{download:15.5, upload:8}, partial:false});',
+  }));
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="ndt7"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-consent]").check();
+  await card.locator("[data-speed-start]").click();
+  await expect(card.locator("[data-speed-value=upload]")).toHaveText("8");
+  await expect(card.locator("[role=status]")).toHaveText("测试完成");
 });

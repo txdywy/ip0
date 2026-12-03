@@ -20,10 +20,12 @@ export function stamp({ write = false } = {}) {
     ["app.js", ["lib.js", "endpoints.js", "probe-runner.js"]],
     ["style.css", []],
     ["analytics.js", []],
+    ["speed.js", []],
   ];
   for (const [name, imports] of plan) {
     let content = read(name);
     for (const dep of imports) content = content.replaceAll('"./' + dep + '"', '"./' + fingerprint[dep] + '"');
+    if (name === "speed.js") content = content.replaceAll('"./vendor/', '"../vendor/');
     if (name === "style.css") content = content.replaceAll('url("./fonts/', 'url("../fonts/');
     fingerprint[name] = stampName(name, content);
     output["assets/" + fingerprint[name]] = content;
