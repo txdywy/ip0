@@ -612,40 +612,32 @@ test("latency detail text keeps accessible contrast in both themes", async ({ co
   }
 });
 
-test("speed cards wait for explicit clicks and unload the provider when closed", async ({ context, page }) => {
-  const hits = await useFixtures(context, ({ hostname, pathname }) => {
-    if (hostname === "openspeedtest.com" && pathname === "/speedtest") {
-      return { contentType: "text/html", body: "<button>Start</button>" };
-    }
-  });
+test("speed cards wait for explicit clicks and OpenSpeedTest is an external link", async ({ context, page }) => {
+  const hits = await useFixtures(context);
   await page.setViewportSize({ width: 320, height: 600 });
   await open(page);
   await mainDone(page);
-  const cards = page.locator("[data-speed-engine]");
-  await expect(cards).toHaveCount(4);
-  await expect(page.locator("[data-speed-engine][open]")).toHaveCount(0);
+  const cards = page.locator(".speed-card");
+  await expect(cards).toHaveCount(3);
+  await expect(page.locator(".speed-card[open]")).toHaveCount(0);
   for (const summary of await cards.locator("summary").all()) await summary.click();
-  await expect(page.locator("[data-speed-engine][open]")).toHaveCount(4);
+  await expect(page.locator(".speed-card[open]")).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   expect(hits("speed.cloudflare.com/__down")).toBe(0);
   expect(hits("locate.measurementlab.net/v2/nearest/ndt/ndt7")).toBe(0);
   expect(hits("openspeedtest.com/speedtest")).toBe(0);
+  expect(hits("openspeedtest.com/")).toBe(0);
   expect(hits("ip0.hackx64.eu.org/vendor/cloudflare-speedtest-1.17.0/speedtest.js")).toBe(0);
 
   const mlab = page.locator('[data-speed-engine="ndt7"]');
   await mlab.locator("[data-speed-start]").click();
   await expect(mlab.locator("[role=status]")).toContainText("请先确认");
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker.js")).toBe(0);
-  await expect(page.locator('[data-speed-engine="librespeed"] [data-speed-start]')).toBeDisabled();
-
-  const ost = page.locator('[data-speed-engine="openspeedtest"]');
-  await ost.locator("[data-speed-start]").click();
-  await expect(ost.frameLocator("iframe").getByRole("button", { name: "Start" })).toBeVisible();
-  await expect(mlab.locator("[data-speed-start]")).toBeDisabled();
-  await ost.locator("summary").click();
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v2.js")).toBe(0);
+  await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
+  const ost = page.locator("[data-speed-external]");
+  await expect(ost.getByRole("link")).toHaveAttribute("href", "https://openspeedtest.com/");
+  await expect(ost.getByRole("link")).toHaveAttribute("target", "_blank");
   await expect(ost.locator("iframe")).toHaveCount(0);
-  await expect(mlab.locator("[data-speed-start]")).toBeEnabled();
-  expect(hits("openspeedtest.com/speedtest")).toBe(1);
 });
 
 test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents stale changes", async ({ context, page }) => {
@@ -654,7 +646,13 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
     contentType: "text/javascript",
     body: `export default class {
       constructor(config) { window.fixtureSpeed = { config, stopped: false }; }
-      play() { window.fixtureSpeed.finish = () => this.onFinish({getSummary: () => ({download: 35600000, upload: 10100000, latency: 10, jitter: 2, downLoadedLatency: 20, upLoadedLatency: 30})}); }
+      play() {
+        this.results = {getSummary: () => ({download: 35600000, upload: 10100000, latency: 10, jitter: 2, downLoadedLatency: 20, upLoadedLatency: 30})};
+        window.fixtureSpeed.phase = (id, type) => this.onPhaseChange({measurementId: id, measurement: {type}});
+        window.fixtureSpeed.sample = () => this.onResultsChange({type:"download"});
+        window.fixtureSpeed.finish = () => this.onFinish(this.results);
+        window.fixtureSpeed.fail = () => this.onFinish({raw:{error:"Test exceeded abortTestDuration"}, getSummary: () => ({latency: 38})});
+      }
       pause() { window.fixtureSpeed.stopped = true; }
     }`,
   }));
@@ -667,8 +665,17 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   const config = await page.evaluate(() => window.fixtureSpeed.config);
   expect(config).toMatchObject({ autoStart: false, logAimApiUrl: null, logMeasurementApiUrl: null });
   expect(config.measurements.reduce((sum, item) => sum + (item.bytes ?? 0) * (item.count ?? 0), 0)).toBe(60400000);
+  const bar = card.getByRole("progressbar");
+  await expect(bar).toHaveAttribute("aria-valuenow", "0");
+  await page.evaluate(() => window.fixtureSpeed.phase(1, "download"));
+  await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
+  await expect(bar).toHaveAttribute("aria-valuenow", "11");
+  await page.evaluate(() => window.fixtureSpeed.sample());
+  await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
   await card.locator("[data-speed-stop]").click();
   expect(await page.evaluate(() => window.fixtureSpeed.stopped)).toBe(true);
+  await expect(card).toHaveAttribute("data-speed-state", "stopped");
+  await expect(bar).toHaveAttribute("aria-valuenow", "11");
   await page.evaluate(() => window.fixtureSpeed.finish());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("—");
   await card.locator("[data-speed-start]").click();
@@ -676,13 +683,23 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await page.evaluate(() => window.fixtureSpeed.finish());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
   await expect(card.locator("[role=status]")).toHaveText("测试完成");
+  await expect(bar).toHaveAttribute("aria-valuenow", "100");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await card.locator("[data-speed-start]").click();
+  await expect(card).toHaveAttribute("data-speed-state", "running");
+  await expect(card.locator("[role=status]")).toContainText("正在测试");
+  await expect(bar).toHaveCSS("height", "6px");
+  await expect(bar.locator("span")).toHaveCSS("animation-name", "none");
+  await page.evaluate(() => { window.fixtureSpeed.phase(5, "upload"); window.fixtureSpeed.fail(); });
+  await expect(card).toHaveAttribute("data-speed-state", "partial");
+  await expect(bar).toHaveAttribute("aria-valuenow", "56");
 });
 
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
   await useFixtures(context);
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v2.js", (route) => route.fulfill({
     contentType: "text/javascript",
-    body: 'onmessage = () => postMessage({done:true, metrics:{download:15.5, upload:8}, partial:false});',
+    body: 'onmessage = () => postMessage({done:true, metrics:{download:15.5, upload:8}, uploadSource:"client", partial:false});',
   }));
   await open(page);
   await mainDone(page);
@@ -691,5 +708,6 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   await card.locator("[data-speed-consent]").check();
   await card.locator("[data-speed-start]").click();
   await expect(card.locator("[data-speed-value=upload]")).toHaveText("8");
+  await expect(card.locator("[data-speed-upload-note]")).toBeVisible();
   await expect(card.locator("[role=status]")).toHaveText("测试完成");
 });

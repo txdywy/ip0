@@ -13,14 +13,14 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.c02a1cf058.css" as="style">
+  <link rel="preload" href="./assets/style.df612f5239.css" as="style">
   <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
   <link rel="modulepreload" href="./assets/endpoints.9a6d1c2f8d.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <script defer src="./assets/analytics.8b0b225297.js"></script>
   <script type="module" src="./assets/app.d9e149eaef.js"></script>
-  <script type="module" src="./assets/speed.a350119b79.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.c02a1cf058.css"></noscript>
+  <script type="module" src="./assets/speed.f9ec1a9477.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.df612f5239.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -332,14 +332,22 @@
       <h2 id="speed-title">网络测速</h2>
       <p class="hint">展开不会测速。请选择一项手动开始；不同节点和测试方法的结果不能直接比较。</p>
       <details class="panel speed-card" data-speed-engine="cloudflare">
-        <summary><strong>Cloudflare</strong><span class="status">边缘节点</span></summary>
+        <summary><strong>Cloudflare</strong><span class="status" data-speed-badge>边缘节点</span></summary>
         <div class="speed-body">
           <p class="hint">测到 Cloudflare 边缘节点的速度、空载延迟和负载延迟。限量估算，数据负载最多约 61 MB，千兆线路不代表峰值。Cloudflare 会收到测试流量和连接 IP。</p>
-          <div class="speed-actions"><button type="button" class="secondary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止 / 卸载</button></div>
-          <p class="hint speed-status" data-speed-status role="status"></p>
-          <dl class="speed-metrics">
-            <div><dt>下载</dt><dd><span data-speed-value="download">—</span> Mbps</dd></div>
-            <div><dt>上传</dt><dd><span data-speed-value="upload">—</span> Mbps</dd></div>
+          <div class="speed-actions speed-dashboard-actions"><button type="button" class="primary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button></div>
+          <div class="speed-runway">
+            <ol class="speed-steps" aria-label="测速阶段">
+              <li data-speed-step="latency"><span>1</span> 延迟</li>
+              <li data-speed-step="download"><span>2</span> 下载</li>
+              <li data-speed-step="upload"><span>3</span> 上传</li>
+            </ol>
+            <div class="speed-track" data-speed-progress role="progressbar" aria-label="Cloudflare 测速进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><span></span></div>
+            <p class="hint speed-status" data-speed-status role="status">就绪。点击开始测速。</p>
+          </div>
+          <dl class="speed-metrics speed-dashboard">
+            <div class="speed-main-metric"><dt>下载</dt><dd><span data-speed-value="download">—</span> <small>Mbps</small></dd></div>
+            <div class="speed-main-metric"><dt>上传</dt><dd><span data-speed-value="upload">—</span> <small>Mbps</small></dd></div>
             <div><dt>空载延迟</dt><dd><span data-speed-value="latency">—</span> ms</dd></div>
             <div><dt>空载抖动</dt><dd><span data-speed-value="jitter">—</span> ms</dd></div>
             <div><dt>下载中延迟</dt><dd><span data-speed-value="downLoadedLatency">—</span> ms</dd></div>
@@ -357,29 +365,29 @@
           <p class="hint speed-status" data-speed-status role="status"></p>
           <dl class="speed-metrics">
             <div><dt>下载</dt><dd><span data-speed-value="download">—</span> Mbps</dd></div>
-            <div><dt>上传</dt><dd><span data-speed-value="upload">—</span> Mbps</dd></div>
+            <div><dt>上传</dt><dd><span data-speed-value="upload">—</span> Mbps</dd><dd class="hint" data-speed-upload-note hidden>浏览器侧估算</dd></div>
           </dl>
         </div>
       </details>
-      <details class="panel speed-card" data-speed-engine="openspeedtest" data-speed-url="https://openspeedtest.com/speedtest">
-        <summary><strong>OpenSpeedTest</strong><span class="status">官方嵌入</span></summary>
+      <details class="panel speed-card" data-speed-external>
+        <summary><strong>OpenSpeedTest</strong><span class="status">外部测速</span></summary>
         <div class="speed-body">
-          <p class="hint">使用 OpenSpeedTest 的服务器。先加载官方测速框，再点框内的开始。服务方会收到连接 IP 和测速流量。</p>
-          <p class="hint">测速框打不开时，<a href="https://openspeedtest.com/" target="_blank" rel="noopener noreferrer">打开 OpenSpeedTest 官网</a>。</p>
-          <div class="speed-actions"><button type="button" class="secondary" data-speed-start disabled>加载测速框</button><button type="button" class="secondary" data-speed-stop hidden>停止 / 卸载</button></div>
-          <p class="hint speed-status" data-speed-status role="status"></p>
-          <div data-speed-frame></div>
+          <p class="hint">官方嵌入按钮实际会跳转到官网。为避免在手机上点了没反应，直接在新标签打开，在官网手动开始测速。</p>
+          <div class="speed-actions"><a class="secondary speed-link" href="https://openspeedtest.com/" target="_blank" rel="noopener noreferrer">打开 OpenSpeedTest 官网 <span aria-hidden="true">↗</span></a></div>
         </div>
       </details>
-      <details class="panel speed-card" data-speed-engine="librespeed">
-        <summary><strong>LibreSpeed</strong><span class="status">自建节点</span></summary>
-        <div class="speed-body">
-          <p class="hint">用固定节点复测同一条路线。当前未配置自建节点，暂不能测速。</p>
-          <div class="speed-actions"><button type="button" class="secondary" data-speed-start disabled>加载测速框</button><button type="button" class="secondary" data-speed-stop hidden>停止 / 卸载</button></div>
-          <p class="hint speed-status" data-speed-status role="status"></p>
-          <div data-speed-frame></div>
-        </div>
-      </details>
+
+      <template id="ookla-speed-card">
+        <details class="panel speed-card" data-speed-engine="ookla">
+          <summary><strong>Speedtest by Ookla</strong><span class="status">官方嵌入</span></summary>
+          <div class="speed-body">
+            <p class="hint">先加载 Ookla 测速框，再点框内的开始。Ookla 会收到连接 IP 和测速流量。</p>
+            <div class="speed-actions"><button type="button" class="secondary" data-speed-start disabled>加载测速框</button><button type="button" class="secondary" data-speed-stop hidden>关闭测速框</button></div>
+            <p class="hint speed-status" data-speed-status role="status"></p>
+            <div data-speed-frame></div>
+          </div>
+        </details>
+      </template>
     </section>
 
     <details class="panel notes">
