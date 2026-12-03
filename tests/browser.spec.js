@@ -711,16 +711,30 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   expect(geometry.scrollWidth).toBe(320);
   expect(Math.abs(geometry.indicatorX - geometry.barX)).toBeLessThan(1);
   const firstBurst = await burst.elementHandle();
+  await firstBurst.evaluate(e => e.getAnimations({subtree:true}).forEach(animation => animation.pause()));
   await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.latency(NaN, 0, -12));
   await page.clock.runFor(50);
   expect(await firstBurst.evaluate(e => e.isConnected)).toBe(true);
-  await page.evaluate(async () => {
-    const label = document.querySelector(".speed-sample-bubble");
-    const animation = label.getAnimations().find(a => a.animationName === "speed-sample-lift");
-    animation.finish();
+  for (const value of [13.8, 15.2]) {
+    await page.clock.fastForward(310);
+    await page.evaluate(sample => window.fixtureSpeed.latency(sample), value);
+    await page.clock.runFor(35);
+  }
+  await expect(trace.locator("b[data-sample]")).toHaveCount(3);
+  await expect(bubble).toHaveText("12.7 ms");
+  expect(await firstBurst.evaluate(e => e.isConnected)).toBe(true);
+  const sparkOpacity = await firstBurst.evaluate(e => {
+    const animation = e.getAnimations({subtree:true}).find(a => a.animationName === "speed-sample-spark");
+    animation.currentTime = 680;
+    return Number(getComputedStyle(e, "::after").opacity);
   });
-  await expect(bubble).toHaveCSS("opacity", "0");
+  expect(sparkOpacity).toBeGreaterThan(.75);
+  await firstBurst.evaluate(e => e.querySelector(".speed-sample-bubble").getAnimations()[0].finish());
+  await expect(bubble).toHaveText("15.2 ms");
+  await expect(burst).toHaveCount(1);
+  await bubble.evaluate(e => e.getAnimations()[0].finish());
+  await expect(bubble).toHaveCount(0);
   await page.evaluate(() => window.fixtureSpeed.phase(1, "download"));
   await expect(bubble).toHaveCount(0);
   await page.clock.fastForward(400);
@@ -737,7 +751,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   const chartWidths = await trace.evaluate(e => [e.getBoundingClientRect().width, e.closest(".speed-signal").getBoundingClientRect().width]);
   expect(chartWidths[0]).toBeGreaterThan(chartWidths[1] * .95);
   await expect(trace.locator("[data-sample]")).toHaveCount(1);
-  await expect(trace.locator("[data-sample]")).toHaveAttribute("data-tone", "1");
+  await expect(trace.locator("[data-sample]")).toHaveAttribute("data-tone", "3");
   await expect(trace.locator("b[data-tone]")).toHaveCount(1);
   await expect(bubble).toHaveText("35.6 Mbps");
   await expect(card).toHaveAttribute("data-speed-feed", "live");
@@ -745,7 +759,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   const samples = trace.locator("[data-sample]");
-  await expect(samples.nth(1)).toHaveAttribute("data-tone", "2");
+  await expect(samples.nth(1)).toHaveAttribute("data-tone", "0");
   expect(await samples.evaluateAll(elements => new Set(elements.map(e => getComputedStyle(e).backgroundImage)).size)).toBe(2);
   await expect(bar).toHaveAttribute("aria-valuenow", "41");
   await card.locator("[data-speed-stop]").click();
