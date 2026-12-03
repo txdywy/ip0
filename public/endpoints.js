@@ -9,6 +9,7 @@
 // IP-literal URLs that the main page's CSP cannot name.
 // literal: the host is an IP address, so domain-based proxy rules do not apply.
 // lastResort: start only after every earlier endpoint failed, never as a hedge.
+// region: "cn" for endpoints that only serve mainland China; checks from abroad cannot verify them.
 // quota: the free tier is metered per visitor, so skip the follow-up request.
 // "stun" requests gather WebRTC candidates from a STUN server over UDP; CSP
 // connect-src does not govern WebRTC, and `host` names the server for display.
@@ -19,7 +20,9 @@ export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
 export const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29tAAAQAAE";
 
-const ipip = { url: "https://myip.ipip.net/json", stack: "dual", geo: true, read: readIpip };
+// myip.ipip.net only answers visitors in mainland China (abroad it returns 502), which is
+// fine for the domestic column; region: "cn" tells the health check not to expect it abroad.
+const ipip = { url: "https://myip.ipip.net/json", stack: "dual", geo: true, region: "cn", read: readIpip };
 const dnsGoogle = { url: `https://dns.google${googleEcho}`, stack: "dual", read: readGoogle };
 
 
