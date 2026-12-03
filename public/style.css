@@ -216,8 +216,6 @@ h3 { font-size: 1rem; }
 .speed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .8rem; }
 .speed-actions button { min-height: 44px; }
 .speed-actions button:disabled { opacity: .65; }
-.speed-consent { display: flex; gap: .5rem; align-items: center; min-height: 44px; font-size: .875rem; cursor: pointer; }
-.speed-consent input { flex: none; accent-color: var(--accent); }
 
 
 /* The moving wash is activity, not measured progress. The fill is data-driven. */
@@ -251,13 +249,21 @@ h3 { font-size: 1rem; }
 .speed-card[data-speed-state="partial"] .speed-track-fill { background: var(--warn-ink); }
 .speed-card:is([data-speed-state="error"], [data-speed-state="stopped"]) .speed-track-fill { opacity: .48; }
 
-.speed-signal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4.15rem, .42fr); gap: .7rem; margin-top: .76rem; align-items: center; }
+.speed-signal { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin-top: .76rem; }
 .speed-status { min-height: 1.45em; margin: 0; font-weight: 650; color: var(--ink); }
 .speed-wait { min-height: 2.65em; margin: .24rem 0 0; line-height: 1.35; font-size: .78rem; }
 .speed-signal-viz { min-width: 0; text-align: right; color: var(--muted); font-size: .68rem; white-space: nowrap; }
-.speed-trace { height: 2rem; display: grid; align-items: end; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; direction: ltr; border-bottom: 1px solid var(--line); margin-bottom: .23rem; }
-.speed-trace b { height: 100%; display: block; border-radius: 3px 3px 0 0; background: linear-gradient(0deg, var(--signal-mid), var(--signal-accent)); opacity: 0; transform: scaleY(.07); transform-origin: bottom; transition: transform .36s ease-out, opacity .26s ease; }
-.speed-trace b[data-sample] { opacity: .67; transform: scaleY(var(--speed-sample)); }
+.speed-trace { block-size: clamp(2.25rem, 5vw, 3.5rem); display: grid; align-items: end; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; direction: ltr; border-bottom: 1px solid var(--line); margin-bottom: .23rem; }
+.speed-trace b { height: 100%; display: block; border-radius: 3px 3px 0 0; opacity: 0; transform: scaleY(.07); transform-origin: bottom; transition: transform .36s ease-out, opacity .26s ease; }
+.speed-trace b[data-sample] { background: linear-gradient(0deg, var(--signal-mid), var(--sample-tint, var(--signal-accent))); opacity: .72; transform: scaleY(var(--speed-sample)); }
+.speed-trace b[data-sample][data-tone="1"] { --sample-tint: #177a72; }
+.speed-trace b[data-sample][data-tone="2"] { --sample-tint: #6156a2; }
+.speed-trace b[data-sample][data-tone="3"] { --sample-tint: #3b6ea3; }
+@media (prefers-color-scheme: dark) {
+  .speed-trace b[data-sample][data-tone="1"] { --sample-tint: #6acbbb; }
+  .speed-trace b[data-sample][data-tone="2"] { --sample-tint: #b1a6e8; }
+  .speed-trace b[data-sample][data-tone="3"] { --sample-tint: #84a8ed; }
+}
 .speed-trace b[data-latest] { opacity: 1; }
 
 .speed-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin: 0; }
