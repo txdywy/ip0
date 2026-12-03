@@ -210,6 +210,7 @@ h3 { font-size: 1rem; }
 .speed-tests h2 { margin: 0; font-size: 1.1rem; }
 .speed-tests > .hint { margin-block: .4rem .9rem; }
 .speed-card summary { min-height: 44px; }
+.speed-card [data-state="speed-running"] { color: var(--ok-ink); background: var(--ok); }
 .speed-body { padding: 0 .25rem 1.1rem; overflow-wrap: anywhere; }
 .speed-about { max-width: 62ch; line-height: 1.55; }
 .speed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .8rem; }

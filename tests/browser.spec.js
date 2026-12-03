@@ -647,7 +647,11 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
       play() {
         this.results = {getSummary: () => ({download: 35600000, upload: 10100000, latency: 10, jitter: 2, downLoadedLatency: 20, upLoadedLatency: 30})};
         window.fixtureSpeed.phase = (id, type) => this.onPhaseChange({measurementId: id, measurement: {type}});
-        window.fixtureSpeed.sample = () => this.onResultsChange({type:"download"});
+        const real = this.results;
+        window.fixtureSpeed.sample = (provisional = false) => {
+          this.results = provisional ? {getSummary: () => ({download: 0, latency: 20, jitter: 0, downLoadedLatency: 0})} : real;
+          this.onResultsChange({type:"download"});
+        };
         window.fixtureSpeed.finish = () => this.onFinish(this.results);
         window.fixtureSpeed.fail = () => this.onFinish({raw:{error:"Test exceeded abortTestDuration"}, getSummary: () => ({latency: 38})});
         window.fixtureSpeed.phase(0, "latency");
@@ -675,6 +679,11 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(card.locator("[data-speed-wait]")).toBeEmpty();
   await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "33");
+  await page.evaluate(() => window.fixtureSpeed.sample(true));
+  await expect(card.locator("[data-speed-value=jitter]")).toHaveText("0");
+  await expect(card.locator("[data-speed-value=download]")).toHaveText("—");
+  await expect(card.locator("[data-speed-value=downLoadedLatency]")).toHaveText("—");
+  await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
   await card.locator("[data-speed-stop]").click();

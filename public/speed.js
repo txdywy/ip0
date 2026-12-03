@@ -27,7 +27,7 @@ const waitCopy = {
 };
 const waitDelayMs = 6500;
 const badges = {
-  running: ["测速中", "loading"],
+  running: ["测速中", "speed-running"],
   success: ["已完成", "success"],
   partial: ["部分完成", "partial"],
   error: ["未完成", "error"],
@@ -129,7 +129,9 @@ function renderMetrics(card, metrics) {
   for (const output of outputs) {
     const key = output.dataset.speedValue;
     const value = metrics[key];
-    if (Number.isFinite(value) && value >= 0) {
+    // Some SDK getters report zero before they have a usable sample.
+    // Keep the placeholder instead of suggesting the line has no throughput.
+    if (Number.isFinite(value) && (value > 0 || (value === 0 && key === "jitter"))) {
       const next = speedNumber.format(value);
       if (output.textContent !== next) output.textContent = next;
       count++;
