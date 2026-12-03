@@ -28,6 +28,7 @@ const waitCopy = {
 const waitDelayMs = 6500;
 const traceLength = 14;
 const traceToneCount = 4;
+const reduceSampleMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const ndtNominalSeconds = 10;
 const signalLabels = {
   idle: "信号轨迹",
@@ -91,6 +92,58 @@ function setSignal(card, mode) {
   if (label.textContent !== signalLabels[mode]) label.textContent = signalLabels[mode];
 }
 
+
+function placeSampleBubble(bubble, index, height) {
+  const center = (index + 0.5) / traceLength;
+  // Match the bar's center, including the fixed 2px grid gaps.
+  bubble.style.setProperty("--sample-x", `calc(${center * 100}% + ${center * 2 - 1}px)`);
+  bubble.style.setProperty("--sample-y", `${height * 100}%`);
+}
+
+function paintSampleBubble(trace, run, ceiling) {
+  const existing = trace.querySelector(".speed-sample-burst");
+  if (!run.samples.length) {
+    existing?.remove();
+    return;
+  }
+  const first = run.sampleCount - run.samples.length;
+  const height = (sample) => 0.13 + 0.82 * Math.sqrt(sample / ceiling);
+  if (existing && !reduceSampleMotion.matches) {
+    const index = Number(existing.dataset.sampleNumber) - first;
+    // Let the representative sample fully disperse before replacing it. If
+    // its bar shifts left in the bounded history, keep the animation attached.
+    if (index >= 0) {
+      placeSampleBubble(existing, index, height(run.samples[index]));
+      return;
+    }
+  }
+  existing?.remove();
+  const index = run.samples.length - 1;
+  const sample = run.samples[index];
+  const sampleNumber = run.sampleCount - 1;
+  const bubble = document.createElement("span");
+  bubble.className = "speed-sample-burst";
+  bubble.dataset.tone = sampleNumber % traceToneCount;
+  bubble.dataset.sampleNumber = sampleNumber;
+  placeSampleBubble(bubble, index, height(sample));
+  const value = document.createElement("span");
+  value.className = "speed-sample-bubble";
+  value.textContent = sample < 0.1 || sample >= 10000 ? sample.toPrecision(2) : speedNumber.format(sample);
+  const unit = document.createElement("small");
+  unit.textContent = run.phase === "latency" ? "ms" : "Mbps";
+  value.append(" ", unit);
+  value.addEventListener("animationend", () => {
+    if (!bubble.isConnected) return;
+    bubble.remove();
+    if (active === run && run.sampleCount - 1 > sampleNumber) {
+      // The latest valid sample represents the intervening updates.
+      paintSampleBubble(trace, run, Math.max(1, ...run.samples));
+    }
+  }, { once: true });
+  bubble.append(value);
+  trace.append(bubble);
+}
+
 function paintTrace(run) {
   const trace = run.card.querySelector("[data-speed-trace]");
   // Create the small fixed row once; empty cells never impersonate samples.
@@ -99,7 +152,7 @@ function paintTrace(run) {
   }
   const activeLength = run.samples.length;
   const ceiling = Math.max(1, ...run.samples);
-  for (const [i, bar] of [...trace.children].entries()) {
+  for (const [i, bar] of [...trace.querySelectorAll("b")].entries()) {
     const sample = run.samples[i];
     bar.toggleAttribute("data-sample", sample !== undefined);
     bar.toggleAttribute("data-latest", i === activeLength - 1);
@@ -110,9 +163,17 @@ function paintTrace(run) {
     }
     // Keep a sample's tone stable when the bounded history scrolls.
     bar.dataset.tone = (run.sampleCount - activeLength + i) % traceToneCount;
-    bar.style.setProperty("--speed-sample", (0.13 + 0.82 * Math.sqrt(sample / ceiling)).toFixed(3));
+    const height = 0.13 + 0.82 * Math.sqrt(sample / ceiling);
+    bar.style.setProperty("--speed-sample", height.toFixed(3));
   }
+  paintSampleBubble(trace, run, ceiling);
 }
+
+reduceSampleMotion.addEventListener?.("change", () => {
+  if (!active) return;
+  active.card.querySelector(".speed-sample-burst")?.remove();
+  paintTrace(active);
+});
 
 function setWaitTimer(run) {
   clearTimeout(run.waitTimer);

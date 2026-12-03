@@ -646,9 +646,11 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
       constructor(config) { window.fixtureSpeed = { config, stopped: false }; }
       play() {
         this.points = [];
+        this.latencies = [];
         this.results = {
           getSummary: () => ({download: 35600000, upload: 10100000, latency: 10, jitter: 2, downLoadedLatency: 20, upLoadedLatency: 30}),
           getDownloadBandwidthPoints: () => this.points,
+          getUnloadedLatencyPoints: () => this.latencies,
         };
         window.fixtureSpeed.phase = (id, type) => this.onPhaseChange({measurementId: id, measurement: {type}});
         const real = this.results;
@@ -657,6 +659,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
           this.results = provisional ? {getSummary: () => ({download: 0, latency: 20, jitter: 0, downLoadedLatency: 0})} : real;
           this.onResultsChange({type:"download"});
         };
+        window.fixtureSpeed.latency = (...samples) => { this.latencies.push(...samples); this.results = {...real, getSummary: () => ({latency: 12.74})}; this.onResultsChange(); };
         window.fixtureSpeed.finish = () => this.onFinish(this.results);
         window.fixtureSpeed.fail = () => this.onFinish({raw:{error:"Test exceeded abortTestDuration"}, getSummary: () => ({latency: 38})});
         window.fixtureSpeed.phase(0, "latency");
@@ -665,6 +668,8 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
     }`,
   }));
   await page.clock.install();
+  await page.setViewportSize({ width: 320, height: 670 });
+  await page.emulateMedia({ colorScheme: "dark" });
   await open(page);
   await mainDone(page);
   const card = page.locator('[data-speed-engine="cloudflare"]');
@@ -676,16 +681,63 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   expect(config.measurements.reduce((sum, item) => sum + (item.bytes ?? 0) * (item.count ?? 0), 0)).toBe(60400000);
   const bar = card.getByRole("progressbar");
   const trace = card.locator("[data-speed-trace]");
+  const burst = trace.locator(".speed-sample-burst");
+  const bubble = burst.locator(".speed-sample-bubble");
+  const dimensions = () => trace.evaluate(e => {
+    const {left, right, height} = e.getBoundingClientRect();
+    const latest = e.querySelector("[data-latest]").getBoundingClientRect();
+    const overlay = e.querySelector(".speed-sample-burst");
+    const tag = overlay.querySelector(".speed-sample-bubble").getBoundingClientRect();
+    const indicatorX = parseFloat(getComputedStyle(overlay, "::after").left) + left;
+    return {left, right, height, tagLeft: tag.left, tagRight: tag.right, indicatorX, barX: (latest.left + latest.right) / 2, scrollWidth: document.documentElement.scrollWidth };
+  });
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
   await expect(card).toHaveAttribute("data-speed-feed", "waiting");
   await expect(card.locator(".speed-trace [data-sample]")).toHaveCount(0);
   await expect(trace.locator("[data-tone]")).toHaveCount(0);
+  await expect(bubble).toHaveCount(0);
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e, "::after").animationName)).toBe("speed-shimmer");
   await expect(card.locator("[data-speed-wait]")).toBeEmpty();
   await page.clock.fastForward(6600);
   await expect(card.locator("[data-speed-wait]")).toContainText("延迟还在采样");
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
+  const chartHeight = (await trace.boundingBox()).height;
+  await page.evaluate(() => window.fixtureSpeed.latency(12.74));
+  await expect(bubble).toHaveText("12.7 ms");
+  await expect(bubble).toHaveCSS("animation-name", "speed-sample-lift");
+  const geometry = await dimensions();
+  expect(geometry.height).toBe(chartHeight);
+  expect(geometry.tagLeft).toBeGreaterThanOrEqual(geometry.left - 1);
+  expect(geometry.scrollWidth).toBe(320);
+  expect(Math.abs(geometry.indicatorX - geometry.barX)).toBeLessThan(1);
+  const firstBurst = await burst.elementHandle();
+  await firstBurst.evaluate(e => e.getAnimations({subtree:true}).forEach(animation => animation.pause()));
+  await page.clock.fastForward(400);
+  await page.evaluate(() => window.fixtureSpeed.latency(NaN, 0, -12));
+  await page.clock.runFor(50);
+  expect(await firstBurst.evaluate(e => e.isConnected)).toBe(true);
+  for (const value of [13.8, 15.2]) {
+    await page.clock.fastForward(310);
+    await page.evaluate(sample => window.fixtureSpeed.latency(sample), value);
+    await page.clock.runFor(35);
+  }
+  await expect(trace.locator("b[data-sample]")).toHaveCount(3);
+  await expect(bubble).toHaveText("12.7 ms");
+  expect(await firstBurst.evaluate(e => e.isConnected)).toBe(true);
+  const sparkOpacity = await firstBurst.evaluate(e => {
+    const animation = e.getAnimations({subtree:true}).find(a => a.animationName === "speed-sample-spark");
+    animation.currentTime = 680;
+    return Number(getComputedStyle(e, "::after").opacity);
+  });
+  expect(sparkOpacity).toBeGreaterThan(.75);
+  await firstBurst.evaluate(e => e.querySelector(".speed-sample-bubble").getAnimations()[0].finish());
+  await expect(bubble).toHaveText("15.2 ms");
+  await expect(burst).toHaveCount(1);
+  await bubble.evaluate(e => e.getAnimations()[0].finish());
+  await expect(bubble).toHaveCount(0);
   await page.evaluate(() => window.fixtureSpeed.phase(1, "download"));
+  await expect(bubble).toHaveCount(0);
+  await page.clock.fastForward(400);
   await expect(card.locator("[data-speed-wait]")).toBeEmpty();
   await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "33");
@@ -699,14 +751,15 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   const chartWidths = await trace.evaluate(e => [e.getBoundingClientRect().width, e.closest(".speed-signal").getBoundingClientRect().width]);
   expect(chartWidths[0]).toBeGreaterThan(chartWidths[1] * .95);
   await expect(trace.locator("[data-sample]")).toHaveCount(1);
-  await expect(trace.locator("[data-sample]")).toHaveAttribute("data-tone", "0");
-  await expect(trace.locator("[data-tone]")).toHaveCount(1);
+  await expect(trace.locator("[data-sample]")).toHaveAttribute("data-tone", "3");
+  await expect(trace.locator("b[data-tone]")).toHaveCount(1);
+  await expect(bubble).toHaveText("35.6 Mbps");
   await expect(card).toHaveAttribute("data-speed-feed", "live");
   await expect(bar).toHaveAttribute("aria-valuenow", "38");
   await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   const samples = trace.locator("[data-sample]");
-  await expect(samples.nth(1)).toHaveAttribute("data-tone", "1");
+  await expect(samples.nth(1)).toHaveAttribute("data-tone", "0");
   expect(await samples.evaluateAll(elements => new Set(elements.map(e => getComputedStyle(e).backgroundImage)).size)).toBe(2);
   await expect(bar).toHaveAttribute("aria-valuenow", "41");
   await card.locator("[data-speed-stop]").click();
@@ -714,6 +767,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(card).toHaveAttribute("data-speed-state", "stopped");
   await expect(bar).toHaveAttribute("aria-valuenow", "41");
   await expect(trace.locator("[data-sample], [data-tone]")).toHaveCount(0);
+  await expect(bubble).toHaveCount(0);
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e,"::after").animationName)).toBe("none");
   await page.evaluate(() => window.fixtureSpeed.finish());
   await expect(card.locator("[data-speed-value=download]")).toHaveText("—");
@@ -723,7 +777,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(card.locator("[data-speed-value=download]")).toHaveText("35.6");
   await expect(card.locator("[data-speed-status]")).toHaveText("测试完成");
   await expect(bar).toHaveAttribute("aria-valuenow", "100");
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
   await card.locator("[data-speed-start]").click();
   await expect(card).toHaveAttribute("data-speed-state", "running");
   await expect(card.locator("[data-speed-status]")).toContainText("正在测空载延迟");
@@ -731,7 +785,20 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(bar.locator(".speed-track-fill")).toHaveCSS("transition-duration", "0s");
   await expect(trace.locator("b").first()).toHaveCSS("transition-duration", "0s");
   expect(await bar.locator(".speed-track-buffer").evaluate(e => getComputedStyle(e,"::after").animationName)).toBe("none");
+  await page.evaluate(() => window.fixtureSpeed.latency(...Array.from({length: 17}, (_, i) => i + 10)));
+  await expect(bubble).toHaveText("26 ms");
+  await expect(bubble).toHaveCSS("animation-name", "none");
+  await expect(burst).toHaveCount(1);
+  await expect(trace.locator("b[data-sample]")).toHaveCount(14);
+  const last = await dimensions();
+  expect(last.tagRight).toBeLessThanOrEqual(last.right + 1);
+  expect(last.scrollWidth).toBe(320);
+  await page.setViewportSize({ width: 480, height: 670 });
+  const resized = await dimensions();
+  expect(resized.tagRight).toBeLessThanOrEqual(resized.right + 1);
+  expect(resized.tagRight).toBeGreaterThan(last.tagRight);
   await page.evaluate(() => { window.fixtureSpeed.phase(5, "upload"); window.fixtureSpeed.fail(); });
+  await expect(bubble).toHaveCount(0);
   await expect(card).toHaveAttribute("data-speed-state", "partial");
   await expect(bar).toHaveAttribute("aria-valuenow", "67");
 });
@@ -766,10 +833,13 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "33");
   await expect(card.locator("[data-speed-value=download]")).toHaveText("12.3");
+  await expect(card.locator(".speed-sample-bubble")).toHaveText("12.3 Mbps");
   await expect(bar).toHaveAttribute("aria-valuenow", "53");
   await expect(card.locator('[data-speed-step="upload"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "67");
   await expect(card.locator("[data-speed-value=upload]")).toHaveText("7.1");
+  await expect(card.locator(".speed-sample-bubble")).toHaveText("7.1 Mbps");
+  await expect(card.locator(".speed-sample-burst")).toHaveCount(1);
   await expect(bar).toHaveAttribute("aria-valuenow", "83");
   await expect(card.locator("[data-speed-value=upload]")).toHaveText("8");
   await expect(bar).toHaveAttribute("aria-valuenow", "100");
