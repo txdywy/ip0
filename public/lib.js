@@ -1,7 +1,5 @@
 // Pure helpers shared by the page and the tests. Nothing here touches the DOM.
 
-import { list, t } from "./i18n.js";
-
 export function parseIp(value) {
   if (typeof value !== "string") return null;
   if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)) {
@@ -58,39 +56,39 @@ export function contains(network, address) {
 
 // Special-purpose ranges worth naming instead of looking up in an IP database.
 const reservedRanges = [
-  ["10.0.0.0/8", "private"],
-  ["172.16.0.0/12", "private"],
-  ["192.168.0.0/16", "private"],
-  ["100.64.0.0/10", "cgnat"],
-  ["127.0.0.0/8", "loopback"],
-  ["169.254.0.0/16", "linkLocal"],
-  ["198.18.0.0/15", "fakeIp"],
-  ["192.0.2.0/24", "documentation"],
-  ["198.51.100.0/24", "documentation"],
-  ["203.0.113.0/24", "documentation"],
-  ["0.0.0.0/8", "reserved"],
-  ["224.0.0.0/4", "multicast"],
-  ["255.255.255.255/32", "broadcast"],
-  ["240.0.0.0/4", "reserved"],
-  ["::/128", "unspecified"],
-  ["fc00::/7", "ula"],
-  ["fe80::/10", "linkLocal"],
-  ["ff00::/8", "multicast"],
-  ["::1/128", "loopback"],
-  ["64:ff9b::/96", "nat64"],
-  ["64:ff9b:1::/48", "nat64"],
-  ["100::/64", "discard"],
-  ["2001:2::/48", "benchmark"],
-  ["2001:db8::/32", "documentation"],
-  ["3fff::/20", "documentation"],
-].map(([cidr, kind]) => [getAddress(cidr), kind]);
+  ["10.0.0.0/8", "内网地址"],
+  ["172.16.0.0/12", "内网地址"],
+  ["192.168.0.0/16", "内网地址"],
+  ["100.64.0.0/10", "运营商级 NAT 地址（CGNAT）"],
+  ["127.0.0.0/8", "本机回环地址"],
+  ["169.254.0.0/16", "链路本地地址"],
+  ["198.18.0.0/15", "基准测试网段，常见于代理软件的 fake-ip"],
+  ["192.0.2.0/24", "文档示例地址"],
+  ["198.51.100.0/24", "文档示例地址"],
+  ["203.0.113.0/24", "文档示例地址"],
+  ["0.0.0.0/8", "保留地址"],
+  ["224.0.0.0/4", "组播地址"],
+  ["255.255.255.255/32", "广播地址"],
+  ["240.0.0.0/4", "保留地址"],
+  ["::/128", "未指定地址"],
+  ["fc00::/7", "内网地址（ULA）"],
+  ["fe80::/10", "链路本地地址"],
+  ["ff00::/8", "组播地址"],
+  ["::1/128", "本机回环地址"],
+  ["64:ff9b::/96", "NAT64 转换地址"],
+  ["64:ff9b:1::/48", "NAT64 转换地址"],
+  ["100::/64", "丢弃地址"],
+  ["2001:2::/48", "基准测试网段"],
+  ["2001:db8::/32", "文档示例地址"],
+  ["3fff::/20", "文档示例地址"],
+].map(([cidr, label]) => [getAddress(cidr), label]);
 
-// Returns a label in the page's language for private or special-purpose addresses and networks, or "".
+// Returns a label for private or special-purpose addresses and networks, or "".
 export function reservedLabel(address) {
   if (!address) return "";
   const base = getAddress(address.ip.split("/")[0]);
-  for (const [range, kind] of reservedRanges) {
-    if ((address.prefix === undefined || address.prefix >= range.prefix) && contains(range, base)) return t(`reserved.${kind}`);
+  for (const [range, label] of reservedRanges) {
+    if ((address.prefix === undefined || address.prefix >= range.prefix) && contains(range, base)) return label;
   }
   return "";
 }
@@ -194,9 +192,9 @@ export function readTrace(text) {
   return {
     ip: fields.ip,
     extra: [
-      fields.colo ? t("trace.colo", { colo: fields.colo }) : "",
-      fields.warp === "off" ? t("trace.warpOff") : fields.warp ? t("trace.warp", { value: fields.warp }) : t("trace.warpUnknown"),
-      fields.gateway === "off" ? t("trace.gatewayOff") : fields.gateway ? t("trace.gateway", { value: fields.gateway }) : t("trace.gatewayUnknown"),
+      fields.colo ? `Cloudflare 节点 ${fields.colo}` : "",
+      fields.warp === "off" ? "WARP 关闭" : fields.warp ? `WARP ${fields.warp}` : "WARP 未知",
+      fields.gateway === "off" ? "Zero Trust 网关关闭" : fields.gateway ? `Zero Trust 网关 ${fields.gateway}` : "Zero Trust 网关未知",
     ],
   };
 }
@@ -204,7 +202,7 @@ export function readTrace(text) {
 export const readText = (text) => ({ ip: String(text ?? "").trim() });
 
 export function readIpwho({ success, message, country, country_code, region, city, connection = {} } = {}) {
-  if (success === false) throw new Error(message || t("err.lookup"));
+  if (success === false) throw new Error(message || "查询失败");
   return {
     code: country_code,
     place: [country, region, city],
@@ -232,7 +230,7 @@ export function speedOf(ms, followUp = true) {
 export function readStun(family) {
   return (addresses = []) => {
     const ip = addresses.find((value) => getAddress(value)?.family === family);
-    if (!ip) throw new Error(addresses.length ? t("err.stunOther") : t("err.stunNone"));
+    if (!ip) throw new Error(addresses.length ? `STUN 只回显了其他地址族` : "STUN 无回显，UDP 可能被禁用或被拦截");
     return { ip };
   };
 }
@@ -242,58 +240,55 @@ export function diagnose(rows, ipv6 = {}) {
   const ok = (group) => rows[group]?.state === "success" && rows[group].result;
   const pending = (group) => !rows[group]?.state || rows[group].state === "loading";
   const lines = [];
-  const domesticName = t("group.domestic");
-  const overseasName = t("group.overseas");
 
   if (ok("domestic") && ok("overseas")) {
     const same = ok("domestic").ip === ok("overseas").ip;
-    lines.push({ tone: "info", text: t(same ? "diag.same" : "diag.different") });
+    lines.push({ tone: "info", text: same ? "国内和海外检测使用同一个出口" : "国内和海外检测使用不同出口" });
   } else if (pending("domestic") || pending("overseas")) {
-    lines.push({ tone: "info", text: t("diag.pending") });
+    lines.push({ tone: "info", text: "正在检测国内和海外出口…" });
   } else {
-    const which = ok("domestic") ? "overseas" : ok("overseas") ? "domestic" : "both";
-    lines.push({ tone: "warn", text: t("diag.missing", { which: t(`diag.which.${which}`) }) });
+    lines.push({ tone: "warn", text: `${ok("domestic") ? "海外" : ok("overseas") ? "国内" : "国内和海外"}出口未测到，暂时无法判断分流` });
   }
 
   const google = ok("google");
   if (google) {
-    const via = rows.google.literalHost ? t("diag.googleVia", { host: rows.google.literalHost }) : "";
-    const peers = [[domesticName, ok("domestic")], [overseasName, ok("overseas")]].filter(([, result]) => result);
+    const via = rows.google.literalHost ? `（经 ${rows.google.literalHost} 按 IP 测得）` : "";
+    const peers = [["国内", ok("domestic")], ["海外", ok("overseas")]].filter(([, result]) => result);
     const matches = peers.filter(([, result]) => contains(google, result)).map(([label]) => label);
     if (matches.length) {
-      lines.push({ tone: "info", text: t("diag.googleIn", { groups: list(matches), via }) });
+      lines.push({ tone: "info", text: `${matches.join("、")}出口落在 Google DNS 回显网段内${via}` });
     } else if (peers.length) {
-      lines.push({ tone: "info", text: t("diag.googleOut", { groups: list(peers.map(([label]) => label)), via }) });
+      lines.push({ tone: "info", text: `${peers.map(([label]) => label).join("、")}出口未落在 Google DNS 回显网段内${via}` });
     }
   } else if (rows.google?.state === "error") {
-    lines.push({ tone: "info", text: t("diag.googleNone") });
+    lines.push({ tone: "info", text: "未取得 Google DNS 回显网段" });
   }
 
   for (const [group, label] of [["aws", "AWS"], ["cloudflare", "Cloudflare"]]) {
     if (!ok(group)) continue;
     const ip = ok(group).ip;
-    const matches = [[domesticName, ok("domestic")], [overseasName, ok("overseas")]]
+    const matches = [["国内", ok("domestic")], ["海外", ok("overseas")]]
       .filter(([, result]) => result?.ip === ip)
       .map(([name]) => name);
     if (matches.length) {
-      lines.push({ tone: "info", text: t("diag.peerSame", { label, groups: list(matches) }) });
+      lines.push({ tone: "info", text: `${label} 与${matches.join("、")}检测使用同一个出口` });
     } else if (ok("domestic") && ok("overseas")) {
-      lines.push({ tone: "info", text: t("diag.peerDifferent", { label }) });
+      lines.push({ tone: "info", text: `${label} 与国内、海外检测使用不同出口` });
     }
   }
 
   for (const [family, familyRows] of [["IPv4", rows], ["IPv6", ipv6]]) {
     const { webrtc, domestic, overseas } = familyRows;
     if (webrtc?.state === "error") {
-      lines.push({ tone: "info", text: t("diag.webrtcNone", { family }) });
+      lines.push({ tone: "info", text: `WebRTC ${family} 未验证：未取得 STUN 回显` });
     } else if (webrtc?.state === "success") {
       const { ip } = webrtc.result;
-      const matches = [["domestic", domestic], ["overseas", overseas]]
+      const matches = [["国内", domestic], ["海外", overseas]]
         .filter(([, row]) => row?.state === "success" && row.result.ip === ip)
-        .map(([group]) => group);
-      const domesticOnly = matches.length === 1 && matches[0] === "domestic" && overseas?.state === "success";
-      const comparison = matches.length ? t("diag.webrtcMatch", { groups: list(matches.map((group) => t(`group.${group}`))) }) : "";
-      lines.push({ tone: domesticOnly ? "warn" : "info", text: t("diag.webrtcEcho", { family, ip, comparison }) });
+        .map(([label]) => label);
+      const domesticOnly = matches.length === 1 && matches[0] === "国内" && overseas?.state === "success";
+      const comparison = matches.length ? `，与${matches.join("、")}检测出口一致` : "";
+      lines.push({ tone: domesticOnly ? "warn" : "info", text: `WebRTC ${family} STUN 回显 ${ip}${comparison}` });
     }
   }
   return lines;

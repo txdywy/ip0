@@ -109,7 +109,7 @@ test("diagnose compares observed exits and reports WebRTC by address family", ()
     webrtc: domestic,
   });
   assert.match(split[0].text, /不同出口/);
-  assert.match(split[1].text, /国内和海外出口落在 Google DNS 回显网段内.*8\.8\.4\.4/);
+  assert.match(split[1].text, /国内、海外出口落在 Google DNS 回显网段内.*8\.8\.4\.4/);
   assert.match(split[2].text, /AWS 与海外检测使用同一个出口/);
   assert.match(split[3].text, /与国内检测出口一致/);
   assert.equal(split[3].tone, "warn");
@@ -123,7 +123,7 @@ test("diagnose compares observed exits and reports WebRTC by address family", ()
   ]);
 
   const direct = diagnose({ domestic, overseas: domestic, webrtc: domestic });
-  assert.match(direct[1].text, /与国内和海外检测出口一致/);
+  assert.match(direct[1].text, /与国内、海外检测出口一致/);
   assert.match(diagnose({ domestic, overseas: error, google: row("8.8.8.0/24") })[1].text,
     /^国内出口未落在 Google DNS 回显网段内$/);
   assert.match(diagnose({ domestic: { state: "loading" } })[0].text, /正在检测/);

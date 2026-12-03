@@ -31,11 +31,7 @@
   --hero-muted: #beced5;
   --hero-line: #62d6bb;
   --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  /* Han characters differ by region; each language names its own system fonts first, and
-     lang on <html> lets the browser pick matching glyphs from fallback fonts. */
-  font-family: system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -64,11 +60,6 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); }
-html:lang(zh-TW) { font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
-html:lang(ja) { font-family: system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", sans-serif; }
-html:lang(ko) { font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; word-break: keep-all; }
-html:lang(en) { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-button, select, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 a { color: inherit; text-underline-offset: .2em; }
 button { font: inherit; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -77,10 +68,7 @@ button:disabled { cursor: default; }
 
 .hero { background: var(--hero); color: var(--hero-ink); border-bottom: 4px solid var(--hero-line); }
 .hero-content { padding-block: 1.35rem 1.65rem; }
-.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .wordmark { font: 800 1.5rem / 1 var(--mono); text-decoration: none; }
-.lang-select { min-height: 2.25rem; max-width: 9rem; padding: .3rem 1.8rem .3rem .65rem; border: 1px solid rgba(241, 249, 247, .35); border-radius: .5rem; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23f1f9f7' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right .6rem center / .65rem; color: var(--hero-ink); font: inherit; font-size: .875rem; -webkit-appearance: none; appearance: none; cursor: pointer; }
-.lang-select option { color: #172731; background: #fff; }
 .wordmark span { color: #71e1c4; }
 h1 { margin: .8rem 0 .35rem; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.15; letter-spacing: -.04em; }
 .hero p { margin: 0; color: var(--hero-muted); line-height: 1.65; }
@@ -92,8 +80,10 @@ h2, h3, h4 { margin: 0; }
 h2 { font-size: 1.15rem; }
 h3 { font-size: 1rem; }
 .primary { padding: .65rem 1rem; border: 1px solid var(--accent); border-radius: .55rem; background: var(--accent); color: var(--card); font-weight: 650; }
+.primary:hover { background: var(--accent-hover); }
 .primary:disabled { opacity: .65; }
 .secondary { padding: .65rem .9rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--card); color: var(--accent); font-weight: 650; }
+.secondary:hover { border-color: var(--accent); }
 .copy-report { width: 100%; margin-bottom: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--card); color: var(--ink); font: .875rem / 1.5 var(--mono); }
 .toolbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -119,6 +109,8 @@ h3 { font-size: 1rem; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .retry { display: inline-grid; place-items: center; flex-shrink: 0; width: 1.85rem; height: 1.85rem; margin: -.3rem -.35rem -.3rem 0; padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--muted); transition: color .15s, background-color .15s, border-color .15s, opacity .15s; }
 .retry svg { width: 1rem; height: 1rem; transition: transform .35s ease; }
+.retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }
+.retry:hover:not(:disabled) svg { transform: rotate(-60deg); }
 .retry:active:not(:disabled) svg { transform: rotate(-120deg); }
 .retry:disabled { opacity: .4; }
 .retry[data-spinning] { opacity: 1; color: var(--accent); }
@@ -147,6 +139,7 @@ h3 { font-size: 1rem; }
 .address[data-state="loading"] .ip::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--skeleton-glow), transparent); animation: shimmer 1.2s linear infinite; will-change: transform; }
 .address[data-fresh] .ip { animation: reveal .35s ease-out; }
 .copy { padding: .25rem .45rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--card); color: var(--accent); font-size: .8125rem; white-space: nowrap; }
+.copy:hover:not(:disabled) { background: var(--ok); }
 .copy:disabled { color: var(--muted); }
 .copy-address { width: 100%; margin-top: .45rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--card); color: var(--ink); font: .875rem / 1.4 var(--mono); }
 
@@ -162,6 +155,7 @@ h3 { font-size: 1rem; }
 .details { margin: .6rem 0 0; color: var(--muted); line-height: 1.55; font-size: .8125rem; overflow-wrap: anywhere; }
 .endpoint { margin: .6rem 0 0; color: var(--muted); font: .875rem / 1.4 var(--mono); overflow-wrap: anywhere; }
 .endpoint a { display: inline-block; padding-block: .3rem; }
+.endpoint a:hover { color: var(--accent); }
 
 .progress { height: 4px; margin-top: .9rem; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progress span { display: block; height: 100%; width: calc(var(--done, 0) * 100%); background: var(--accent); transition: width .3s ease-out, opacity .6s; }
@@ -201,28 +195,4 @@ h3 { font-size: 1rem; }
   .hero-content { padding-block: 1rem 1.2rem; }
   .toolbar { flex-wrap: wrap; }
   .toolbar-actions { justify-content: flex-start; }
-}
-
-/* Hover styles only where a pointer can hover; on touch screens they would stick after a tap. */
-@media (hover: hover) {
-  .primary:hover { background: var(--accent-hover); }
-  .secondary:hover { border-color: var(--accent); }
-  .retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }
-  .retry:hover:not(:disabled) svg { transform: rotate(-60deg); }
-  .copy:hover:not(:disabled) { background: var(--ok); }
-  .endpoint a:hover { color: var(--accent); }
-  .lang-select:hover { border-color: var(--hero-ink); }
-}
-
-/* Windows high-contrast mode drops backgrounds, so chips keep a visible outline. */
-@media (forced-colors: active) {
-  .status, .latency, .geo-source, .glance-item, .lang-select { border: 1px solid CanvasText; }
-  .progress span, .verdict-lines li::before { background: CanvasText; }
-}
-
-@media print {
-  .hero { border: 0; }
-  .lang-select, .toolbar-actions, .retry, .copy, #enable-webrtc, .progress { display: none !important; }
-  details:not([open]) > :not(summary) { display: block; }
-  .card { break-inside: avoid; }
 }

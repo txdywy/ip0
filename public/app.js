@@ -1,42 +1,6 @@
 import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
 import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js";
 import { createProbeRunner } from "./probe-runner.js";
-import { applyStatic, getLocale, list, locales, pickLocale, setLocale, storageKey, t } from "./i18n.js";
-
-// Language: the inline script in index.html already chose it (window.ip0Locale) so the
-// loading screen speaks it too; the same rules apply if that script did not run.
-function storedLocale() {
-  try {
-    return localStorage.getItem(storageKey) ?? "";
-  } catch {
-    return "";
-  }
-}
-setLocale(window.ip0Locale ?? pickLocale({
-  query: new URLSearchParams(location.search).get("lang") ?? "",
-  stored: storedLocale(),
-  languages: navigator.languages?.length ? navigator.languages : [navigator.language].filter(Boolean),
-}));
-document.documentElement.lang = getLocale();
-document.title = t("title");
-document.querySelector('meta[name="description"]')?.setAttribute("content", t("meta.description"));
-applyStatic(document);
-applyStatic(document.querySelector("#address-row").content);
-
-// Switching reloads the page, so every message, location lookup and report comes out in one language.
-const languagePicker = document.querySelector("#lang");
-for (const { code, name } of locales) languagePicker.add(new Option(name, code, false, code === getLocale()));
-languagePicker.addEventListener("change", () => {
-  const code = languagePicker.value;
-  try {
-    localStorage.setItem(storageKey, code);
-  } catch {
-    // Private mode: the ?lang= parameter below still carries the choice.
-  }
-  const url = new URL(location.href);
-  if (url.searchParams.has("lang") || storedLocale() !== code) url.searchParams.set("lang", code);
-  location.assign(url);
-});
 
 const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
@@ -74,11 +38,11 @@ const fetchOptions = {
 async function requestFrame(url, signal) {
   const iframe = document.createElement("iframe");
   iframe.hidden = true;
-  iframe.title = t("frame.title");
+  iframe.title = "Cloudflare 探测";
   iframe.sandbox = "allow-scripts";
   iframe.referrerPolicy = "no-referrer";
   iframe.src = "./probe/";
-  const errors = { timeout: t("err.timeout"), network: t("err.network"), blocked: t("err.blocked") };
+  const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表" };
 
   function sampleFrame(signal, initial) {
     return new Promise((resolve, reject) => {
@@ -101,7 +65,7 @@ async function requestFrame(url, signal) {
         sent = true;
         clearTimeout(timer);
         // Give the child time to report its own timeout and measured duration.
-        timer = setTimeout(() => finish(new Error(t("err.timeout"))), timeoutMs + 250);
+        timer = setTimeout(() => finish(new Error("请求超时")), timeoutMs + 250);
         iframe.contentWindow.postMessage({ type: "ip0-probe", id, url, timeout: timeoutMs, single: true }, "*");
       }
       function onMessage(event) {
@@ -121,7 +85,7 @@ async function requestFrame(url, signal) {
       window.addEventListener("message", onMessage);
       signal?.addEventListener("abort", onAbort, { once: true });
       if (initial) {
-        timer = setTimeout(() => finish(new Error(t("err.frameLoad"))), frameLoadMs);
+        timer = setTimeout(() => finish(new Error("探测页面加载超时")), frameLoadMs);
         document.body.append(iframe);
       } else {
         sendProbe();
@@ -161,7 +125,7 @@ function requestStun(url, signal, family) {
     try {
       connection = new RTCPeerConnection({ iceServers: [{ urls: url }] });
     } catch {
-      reject(new Error(t("err.noWebrtc")));
+      reject(new Error("浏览器不支持或禁用了 WebRTC"));
       return;
     }
     const addresses = new Set();
@@ -196,7 +160,7 @@ function requestStun(url, signal, family) {
         connection.createDataChannel("ip0");
         await connection.setLocalDescription(await connection.createOffer());
       } catch {
-        finish(new Error(t("err.webrtcConnect")));
+        finish(new Error("WebRTC 无法建立连接"));
       }
     })();
   });
@@ -230,7 +194,7 @@ const requesters = {
     const callbackHash = "sha256-V79b5CLenettIUM8SDpS8EBzN3ffZwOVe74jU6Rsb7Y=";
     const iframe = document.createElement("iframe");
     iframe.hidden = true;
-    iframe.title = t("jsonp.title");
+    iframe.title = "国内 IPv6 探测";
     iframe.sandbox = "allow-scripts";
     iframe.referrerPolicy = "no-referrer";
     iframe.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${callbackHash}' ${url}">
@@ -297,15 +261,15 @@ async function useEarly(provider, { promise, abort }, signal) {
   if (signal?.aborted) onAbort();
   try {
     const outcome = await promise;
-    if (signal?.aborted || outcome.error === "cancelled") throw new Error(t("err.cancelled"));
-    if (outcome.error === "timeout") throw new Error(t("err.timeout"));
-    if (outcome.error) throw new Error(t("err.networkAfter", { s: (outcome.ms / 1000).toFixed(1) }));
+    if (signal?.aborted || outcome.error === "cancelled") throw new Error("已取消");
+    if (outcome.error === "timeout") throw new Error("请求超时");
+    if (outcome.error) throw new Error(`网络或跨域请求失败（${(outcome.ms / 1000).toFixed(1)} s）`);
     if (!outcome.ok) throw new Error(`HTTP ${outcome.status}`);
     let data;
     try {
       data = provider.request === "text" ? outcome.body : JSON.parse(outcome.body);
     } catch {
-      throw new Error(t("err.format"));
+      throw new Error("回显格式异常");
     }
     return { data, ms: outcome.ms };
   } finally {
@@ -332,11 +296,11 @@ async function request(provider, signal) {
     const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
     return { data, ms: Math.round(performance.now() - started) };
   } catch (error) {
-    if (signal?.aborted) throw new Error(t("err.cancelled"));
-    if (controller.signal.aborted) throw new Error(t("err.timeout"));
+    if (signal?.aborted) throw new Error("已取消");
+    if (controller.signal.aborted) throw new Error("请求超时");
     // Elapsed time tells a quick refusal or reset apart from a connection that hangs.
-    if (error instanceof TypeError) throw new Error(t("err.networkAfter", { s: ((performance.now() - started) / 1000).toFixed(1) }));
-    if (error instanceof SyntaxError) throw new Error(t("err.format"));
+    if (error instanceof TypeError) throw new Error(`网络或跨域请求失败（${((performance.now() - started) / 1000).toFixed(1)} s）`);
+    if (error instanceof SyntaxError) throw new Error("回显格式异常");
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -347,7 +311,7 @@ async function request(provider, signal) {
 function readAddress(provider, data) {
   const { ip, details, extra } = provider.read(data);
   const address = getAddress(ip);
-  if (!address) throw new Error(t("err.noIp"));
+  if (!address) throw new Error("无有效 IP");
   return { ...address, details: cleanParts(details), extra: cleanParts(extra) };
 }
 
@@ -466,13 +430,13 @@ async function showGeo(probe) {
   }
   geo.dataset.loading = "";
   flag.textContent = "";
-  text.textContent = t("geo.loading");
+  text.textContent = "正在查询归属地";
   source.textContent = "";
   const info = await lookupGeo(result.ip.split("/")[0]);
   if (probe.result !== result) return;
   delete geo.dataset.loading;
   flag.textContent = info?.flag ?? "";
-  text.textContent = info ? (result.prefix === undefined ? info.text : t("geo.subnet", { text: info.text })) : t("geo.failed");
+  text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
   source.textContent = info?.host ?? "";
   probe.geo = info;
   renderGlance();
@@ -481,10 +445,17 @@ async function showGeo(probe) {
 function showNotes(probe) {
   const details = probe.row.querySelector("[data-details]");
   const notes = [...(probe.result?.extra ?? []), ...probe.notes, ...probe.compareNotes];
-  details.textContent = notes.join(t("notes.sep"));
+  details.textContent = notes.join("；");
   details.hidden = notes.length === 0;
 }
 
+const sampleDescriptions = {
+  pending: "正在复测",
+  skipped: "此端点只测一次",
+  failed: "复测失败",
+  changed: "复测返回的地址已变化",
+  matched: "复测回显与首次一致",
+};
 
 function setLatency(element, first, sample = { state: "pending" }) {
   element.hidden = first === undefined;
@@ -492,29 +463,29 @@ function setLatency(element, first, sample = { state: "pending" }) {
   const value = element.querySelector("[data-latency-value]");
   const extra = element.querySelector("[data-latency-first]");
   const matched = sample.state === "matched";
-  value.textContent = matched ? t("latency.followUp", { ms: sample.ms }) : t("latency.first", { ms: first });
-  extra.textContent = matched ? t("latency.first", { ms: first }) : "";
+  value.textContent = matched ? `复测 ${sample.ms} ms` : `首次 ${first} ms`;
+  extra.textContent = matched ? `首次 ${first} ms` : "";
   element.dataset.speed = sample.state === "pending" ? "pending" : speedOf(matched ? sample.ms : first, matched);
-  element.title = t("latency.title", { desc: t(`sample.${sample.state}`), ms: first });
+  element.title = `${sampleDescriptions[sample.state]}。首次请求 ${first} ms`;
 }
 
 let finished = 0;
 function markFinished() {
   finished += 1;
   progress.style.setProperty("--done", finished / mainRows.length);
-  summaryProgress.textContent = t("progress.done", { done: finished, total: mainRows.length });
+  summaryProgress.textContent = ` · 已完成 ${finished} / ${mainRows.length}`;
 }
 
 function fallbackNotes(outcome, providers) {
   const notes = [];
   for (let index = 0; index < outcome.index; index += 1) {
-    const reason = outcome.failures.get(index)?.message ?? t("note.unfinished");
-    notes.push(t("note.item", { host: hostOf(providers[index]), reason }));
+    const reason = outcome.failures.get(index)?.message ?? "备用结果返回时仍未完成";
+    notes.push(`${hostOf(providers[index])}：${reason}`);
   }
-  if (notes.length) notes.push(t("note.switched", { host: hostOf(outcome.provider) }));
+  if (notes.length) notes.push(`已改用 ${hostOf(outcome.provider)}`);
   // Only worth saying when a domain-based primary fell back to an IP literal.
-  if (outcome.provider.literal && !providers[0].literal) notes.push(t("note.literal"));
-  if (!outcome.provider.literal && providers[0].literal) notes.push(t("note.domainFallback"));
+  if (outcome.provider.literal && !providers[0].literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
+  if (!outcome.provider.literal && providers[0].literal) notes.push("按 IP 地址探测失败，改经域名访问，可能命中不同的分流规则");
   return notes;
 }
 
@@ -568,10 +539,10 @@ async function testProbe(probe, race, round, onDone) {
   setLatency(latency);
 
   const started = performance.now();
-  let backup = 0;
+  let label = "";
   const tick = () => {
-    const s = ((performance.now() - started) / 1000).toFixed(1);
-    setStatus(status, backup ? t("status.checkingBackup", { n: backup, total: providers.length - 1, s }) : t("status.checking", { s }), "loading");
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    setStatus(status, `${label}检测中 ${seconds} s`, "loading");
   };
   startTicker(tick);
   let measurement;
@@ -579,23 +550,23 @@ async function testProbe(probe, race, round, onDone) {
   try {
     const outcome = await race(probe, (index, provider) => {
       setSource(source, provider);
-      backup = index;
+      label = index ? `备用 ${index}/${providers.length - 1} · ` : "";
       tick();
     });
     stopTicker(tick);
-    const subnet = group === "google";
+    const kind = group === "google" ? "网段" : " IP";
 
     if (!outcome.result) {
       row.dataset.state = "error";
       readout.textContent = "—";
       if (group === "webrtc") {
-        setStatus(status, t("status.unverified"), "error");
+        setStatus(status, "未验证", "error");
       } else if (group === "aws" && probe.family === "IPv6" && outcome.failures.get(0)?.family === "IPv4") {
-        setStatus(status, t("status.ipv6Unverified"));
+        setStatus(status, "IPv6 未验证");
       } else {
-        setStatus(status, t(subnet ? "status.failSubnet" : "status.failIp"), "error");
+        setStatus(status, `未测到${kind}`, "error");
       }
-      probe.notes = providers.map((provider, index) => t("note.failed", { host: hostOf(provider), reason: outcome.failures.get(index)?.message ?? t("note.noResponse") }));
+      probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index)?.message ?? "未响应"}）`);
       showNotes(probe);
       renderVerdict();
       return false;
@@ -603,15 +574,14 @@ async function testProbe(probe, race, round, onDone) {
 
     const { result, provider, index } = outcome;
     probe.result = result;
-    // Domestic endpoints describe places in Simplified Chinese, so other languages look the address up instead.
-    probe.geoFromProbe = provider.geo && getLocale() === "zh-CN" ? hostOf(provider) : "";
+    probe.geoFromProbe = provider.geo ? hostOf(provider) : "";
     setSource(source, provider);
     probe.provider = provider;
     row.dataset.state = "success";
     row.dataset.fresh = "";
     setTimeout(() => delete row.dataset.fresh, 400);
     readout.textContent = result.ip;
-    setStatus(status, t(index ? (subnet ? "status.backupSubnet" : "status.backupIp") : (subnet ? "status.okSubnet" : "status.okIp")), "success");
+    setStatus(status, index ? `备用端点取得${kind}` : `已取得${kind}`, "success");
     copy.disabled = false;
     probe.notes = fallbackNotes(outcome, providers);
     showNotes(probe);
@@ -640,9 +610,9 @@ function compareGoogle(probes) {
     const peers = probes.filter((probe) => ["domestic", "overseas"].includes(probe.group) && probe.family === google.family && probe.result);
     const matches = peers.filter((peer) => contains(google.result, peer.result));
     if (matches.length) {
-      google.compareNotes = matches.map((peer) => t("google.inSubnet", { group: t(groups[peer.group]) }));
+      google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
     } else if (peers.length) {
-      google.compareNotes = [t("google.notInSubnet", { groups: list(peers.map((peer) => t(groups[peer.group]))) })];
+      google.compareNotes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口均不在此网段`];
     } else {
       google.compareNotes = [];
     }
@@ -659,7 +629,7 @@ function tally(rows) {
 function updateMainSummary(prefix) {
   const ipv4 = tally(mainRows.filter((probe) => probe.family === "IPv4"));
   const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
-  summary.textContent = t("summary.line", { prefix, v4: ipv4.text, v6: ipv6.text });
+  summary.textContent = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text}`;
 }
 
 const runningPanels = new Set();
@@ -683,16 +653,16 @@ function updateControls() {
     button.disabled = runningPanels.has(panelFor(card)) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled);
   }
   if (runningPanels.has("main") || [...retryingCards].some((card) => card.closest("#ipv6-panel"))) {
-    setStatus(ipv6Count, t("count.checking"), "loading");
+    setStatus(ipv6Count, "检测中", "loading");
   } else {
     const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
-    setStatus(ipv6Count, t("count.received", { n: ipv6.text }), ipv6.state);
+    setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
   }
   if (panelBusy("extra") || extraRoundRequested) {
-    setStatus(extraCount, t("count.checking"), "loading");
+    setStatus(extraCount, "检测中", "loading");
   } else {
     const extra = tally(visibleExtraRows());
-    setStatus(extraCount, t("count.received", { n: extra.text }), extra.state);
+    setStatus(extraCount, `${extra.text} 已取得`, extra.state);
   }
 }
 
@@ -713,20 +683,20 @@ function checkRows(rows, panel, round, onDone = () => {}) {
 async function runMainChecks(round) {
   runningPanels.add("main");
   updateControls();
-  refresh.textContent = t("refresh.checking");
+  refresh.textContent = "检测中…";
   finished = 0;
   progress.style.setProperty("--done", 0);
   progress.dataset.state = "running";
-  summary.textContent = t("summary.checking");
-  summaryProgress.textContent = t("progress.done", { done: 0, total: mainRows.length });
+  summary.textContent = "正在检测";
+  summaryProgress.textContent = ` · 已完成 0 / ${mainRows.length}`;
   const started = performance.now();
   try {
     await checkRows(mainRows, "main", round, markFinished);
-    updateMainSummary(t("summary.done", { s: ((performance.now() - started) / 1000).toFixed(1) }));
+    updateMainSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
   } finally {
     summaryProgress.textContent = "";
     progress.dataset.state = "done";
-    refresh.textContent = t("refresh");
+    refresh.textContent = "重新检测";
     runningPanels.delete("main");
     updateControls();
   }
@@ -775,7 +745,7 @@ async function retryCard(card, button) {
   resetCopy(copyAll, copyReport);
   retryingCards.add(card);
   if (panel === "main") {
-    summary.textContent = t("summary.retrying");
+    summary.textContent = "正在重新检测…";
   }
   button.dataset.spinning = "";
   updateControls();
@@ -786,7 +756,7 @@ async function retryCard(card, button) {
     retryingCards.delete(card);
     startQueuedExtra();
     if (panel === "main" && !panelBusy("main")) {
-      updateMainSummary(t("summary.retryDone"));
+      updateMainSummary("重新检测完成");
     }
     updateControls();
   }
@@ -810,8 +780,8 @@ async function copyText(button, text, field) {
     await navigator.clipboard.writeText(text);
   } catch {
     if (button.copyRequest !== request) return;
-    button.textContent = t("copy.manual");
-    copyFeedback.textContent = t("copy.manualHint");
+    button.textContent = "请手动复制";
+    copyFeedback.textContent = "无法访问剪贴板，已选中文本，请手动复制。";
     field.value = text;
     field.hidden = false;
     field.focus();
@@ -819,8 +789,8 @@ async function copyText(button, text, field) {
     return;
   }
   if (button.copyRequest !== request) return;
-  button.textContent = t("copy.done");
-  copyFeedback.textContent = t("copy.doneHint");
+  button.textContent = "已复制";
+  copyFeedback.textContent = "已复制到剪贴板。";
   button.resetTimer = setTimeout(() => (button.textContent = button.dataset.label), 1600);
 }
 
@@ -862,7 +832,7 @@ function renderGlance() {
       flag.setAttribute("aria-hidden", "true");
       const name = document.createElement("span");
       name.className = "glance-name";
-      name.textContent = t(groups[group]);
+      name.textContent = groups[group];
       const ip = document.createElement("span");
       ip.className = "glance-ip";
       link.append(flag, name, ip);
@@ -872,46 +842,46 @@ function renderGlance() {
     const { link, flag, ip } = glanceItems.get(group);
     link.dataset.state = probe.row.dataset.state ?? "loading";
     flag.textContent = probe.geo?.flag ?? "";
-    ip.textContent = probe.result?.ip ?? t(probe.row.dataset.state === "error" ? "glance.fail" : "glance.checking");
+    ip.textContent = probe.result?.ip ?? (probe.row.dataset.state === "error" ? "未测到" : "检测中…");
   }
 }
 
 // A plain-text report of every row, for sharing when asking for help.
 function reportText() {
-  const lines = [t("report.title", { time: new Date().toLocaleString(getLocale(), { hour12: false }) })];
-  if (panelBusy("main") || panelBusy("extra")) lines.push(t("report.partial"));
+  const lines = [`ip0 出口 IP 检测 · ${new Date().toLocaleString("zh-CN", { hour12: false })}`];
+  if (panelBusy("main") || panelBusy("extra")) lines.push("检测仍在进行，以下是当前结果。");
   const sections = [
     ["IPv4", mainRows.filter((probe) => probe.family === "IPv4")],
     ["IPv6", mainRows.filter((probe) => probe.family === "IPv6")],
-    [t("report.extra"), extraRows],
+    ["更多检测", extraRows],
   ];
   for (const [title, rows] of sections) {
-    lines.push("", t("report.section", { title }));
+    lines.push("", `【${title}】`);
     for (const probe of rows) {
-      const name = `${t(groups[probe.group])}${extraRows.includes(probe) ? ` ${probe.family}` : ""}`;
+      const name = `${groups[probe.group]}${title === "更多检测" ? ` ${probe.family}` : ""}`;
       if (probe.group === "webrtc" && !webrtcEnabled) {
-        lines.push(t("report.line", { name, value: t("report.disabled") }));
+        lines.push(`${name}：未启用`);
         continue;
       }
       if (probe.round !== currentRound) {
-        lines.push(t("report.line", { name, value: t("report.waiting") }));
+        lines.push(`${name}：本轮等待检测`);
         continue;
       }
       if (!probe.result) {
-        const status = probe.row.dataset.state === "loading" ? t("report.checking") : probe.row.querySelector("[data-status]").textContent;
-        lines.push(t("report.line", { name, value: status }));
+        const status = probe.row.dataset.state === "loading" ? "检测中" : probe.row.querySelector("[data-status]").textContent;
+        lines.push(`${name}：${status}`);
       } else {
         const geo = probe.geo ? ` ${probe.geo.flag ? probe.geo.flag + " " : ""}${probe.geo.text}` : "";
         const latency = ["[data-latency-value]", "[data-latency-first]"]
-          .map((selector) => probe.row.querySelector(selector).textContent).filter(Boolean).join(t("list.sep"));
-        lines.push(t("report.line", { name, value: t("report.detail", { ip: probe.result.ip, geo, source: [hostOf(probe.provider), latency].filter(Boolean).join(t("list.sep")) }) }));
+          .map((selector) => probe.row.querySelector(selector).textContent).filter(Boolean).join("，");
+        lines.push(`${name}：${probe.result.ip}${geo}（${hostOf(probe.provider)}${latency ? `，${latency}` : ""}）`);
       }
       const notes = probe.row.querySelector("[data-details]").textContent;
       if (notes) lines.push(`  ${notes}`);
     }
   }
   const verdict = [...verdictList.children].map((item) => `· ${item.textContent}`);
-  if (verdict.length) lines.push("", t("report.section", { title: t("report.diagnosis") }), ...verdict);
+  if (verdict.length) lines.push("", "【诊断】", ...verdict);
   lines.push("", location.origin + "/");
   return lines.join("\n");
 }
@@ -927,8 +897,8 @@ function addRetryButton(card) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "retry";
-  button.title = t("retry.title");
-  button.setAttribute("aria-label", t("retry.label", { title: `${heading.textContent}${card.closest("#ipv6-panel") ? " IPv6" : ""}` }));
+  button.title = "重新检测此项";
+  button.setAttribute("aria-label", `重新检测${heading.textContent}${card.closest("#ipv6-panel") ? " IPv6" : ""}`);
   button.innerHTML = retryIcon;
   button.addEventListener("click", () => retryCard(card, button));
   head.append(heading, button);
@@ -940,10 +910,10 @@ function addAddressRow(group, family, providers) {
   const row = rowTemplate.content.firstElementChild.cloneNode(true);
   row.querySelector("[data-family]").textContent = family;
   const button = row.querySelector("[data-copy]");
-  button.setAttribute("aria-label", t("copy.label", { group: t(groups[group]), family }));
+  button.setAttribute("aria-label", `复制${groups[group]} ${family}`);
   const readout = row.querySelector("[data-ip]");
   const field = row.querySelector(".copy-address");
-  field.setAttribute("aria-label", t("copy.fieldLabel", { group: t(groups[group]), family }));
+  field.setAttribute("aria-label", `${groups[group]} ${family} 手动复制`);
   button.addEventListener("click", () => {
     void copyText(button, readout.textContent, field);
   });

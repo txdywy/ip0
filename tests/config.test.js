@@ -129,7 +129,7 @@ test("the offline copy is registered only after the checks and never touches oth
 
 test("early requests in index.html match each row's first fetchable endpoint", () => {
   const page = read("index.html");
-  const block = page.match(/window\.ip0Early = new Map\(window\.ip0Legacy \? \[\] : \[([\s\S]*?)\]\.map/)[1];
+  const block = page.match(/window\.ip0Early = new Map\(\[([\s\S]*?)\]\.map/)[1];
   const inline = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]).sort();
   const expected = new Set();
   for (const families of Object.values(probes)) {

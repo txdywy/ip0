@@ -9,7 +9,7 @@ const files = new Map([
   ["/robots.txt", "robots.txt"],
   ["/sitemap.xml", "sitemap.xml"],
   ["/llms.txt", "llms.txt"],
-  ...["app.js", "i18n.js", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "style.css", "favicon.svg", "sw.js", "fonts/TwemojiCountryFlags.woff2"]
+  ...["app.js", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "style.css", "favicon.svg", "sw.js", "fonts/TwemojiCountryFlags.woff2"]
     .map((file) => ["/" + file, file]),
 ]);
 const types = {
@@ -35,8 +35,6 @@ const sourceHeaders = (await readFile(new URL("_headers", publicDir), "utf8")).t
 });
 
 test.use({
-  // These tests assert the Chinese interface; tests/i18n.spec.js covers the other languages.
-  locale: "zh-CN",
   channel: process.env.IP0_BROWSER_CHANNEL,
   serviceWorkers: "block",
   launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND"] },
@@ -57,7 +55,7 @@ const replies = {
   "www.googletagmanager.com": { contentType: "text/javascript", body: "window.gaLoaded = true;" },
 };
 
-const fingerprint = /^\/assets\/[a-z0-9-]+\.[0-9a-f]{10}\.(?:js|css)$/;
+const fingerprint = /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/;
 async function useFixtures(context, override = () => undefined, stunAddress = null) {
   await context.addInitScript((address) => {
     window.fixtureStunRequests = [];
@@ -455,7 +453,7 @@ test("shows the loading screen with real progress before styles and scripts arri
   const boot = page.locator("#boot");
   await expect(boot).toBeVisible();
   await expect(page.locator("#boot-step")).toContainText("正在加载样式");
-  await expect(page.locator("#boot-step")).toContainText("/ 6");
+  await expect(page.locator("#boot-step")).toContainText("/ 5");
   await expect(page.locator("h1")).toBeHidden();
   gate.resolve();
   await expect(boot).toHaveCount(0);
@@ -524,7 +522,7 @@ test.describe("repeat visits", () => {
     await expect.poll(() => page.evaluate(async () => {
       const cache = await caches.open("ip0-shell");
       const keys = (await cache.keys()).map((request) => new URL(request.url));
-      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z0-9-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 7;
+      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 6;
     })).toBe(true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });

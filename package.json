@@ -4,8 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "test:browser": "playwright test --project=chromium --workers=1",
-    "test:compat": "playwright test --project=compat-*"
+    "test:browser": "playwright test tests/browser.spec.js --workers=1"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1"

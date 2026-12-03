@@ -79,27 +79,6 @@ WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，�
 
 部署新版本后，已经访问过的浏览器第一次打开仍是旧版，再打开一次才是新版。
 
-### 多语言
-
-界面支持简体中文、繁體中文、English、日本語和한국어，文案集中在 `public/i18n.js`。语言按以下顺序决定：`?lang=` 参数 → 用户在页头下拉框保存的选择（localStorage `ip0:lang`）→ 浏览器偏好语言（`zh-Hant`、`zh-TW`、`zh-HK`、`zh-MO` 归为繁体，其余 `zh*` 归为简体），都不匹配时用英文。内联脚本在任何模块加载前选定语言并设置 `<html lang>`，加载画面因此也使用该语言；`app.js` 在加载画面退场前把带 `data-i18n` 的静态文字换成对应语言，不会先闪出中文。切换语言会重新加载页面，让检测结果、归属地和报告都使用同一种语言。
-
-- 列表用 `Intl.ListFormat` 按语言习惯连接（如“国内和海外”“China and Overseas”）。
-- 归属地向 ipwho.is 传入对应语言：简体中文用 `zh-CN`，日文用 `ja`，繁体中文和韩文用英文地名，避免繁体界面出现简体字。国内接口自带的简体中文归属地只在简体中文界面中使用。
-- 字体按语言优先选用各自的系统字体（PingFang SC/TC、Hiragino、Apple SD Gothic Neo、微软雅黑/正黑、Malgun Gothic、Noto Sans CJK 等），`lang` 属性让浏览器为同一个汉字选用对应地区的字形。
-- `index.html` 和 `sitemap.xml` 为每种语言提供 `hreflang` 链接。
-- 新增文案时，五种语言都要补齐；`tests/i18n.test.js` 会检查键和占位符是否一致、页面和脚本引用的键是否存在、英文里没有中文、繁体里没有常见简体字，以及内联脚本与 `pickLocale` 的选择结果是否一致。
-
-### 浏览器与设备兼容
-
-页面模块需要 Chrome/Edge 86+、Safari 和 iOS 14+、Firefox 79+，国内主流的 Chromium 内核浏览器（微信 XWeb、QQ、UC 新版、华为、小米、vivo、OPPO）都在此范围内。内联脚本只用 Chrome 55、Safari 11 也能解析的语法，并检查 `noModule`、`BigInt` 和 `replaceChildren`：浏览器过旧时，加载画面会改为提示升级或换用新版浏览器；在微信、QQ、微博、支付宝、钉钉等内置浏览器中，会引导用户点右上角菜单“在浏览器打开”。
-
-- 禁止 iOS 横屏和部分安卓浏览器自动放大字号（`text-size-adjust`），去掉点按高亮，并用 `touch-action: manipulation` 消除旧 WebView 的点击延迟。
-- 悬停效果只在支持悬停的设备上生效（`@media (hover: hover)`），手机上点按后不会停留在悬停样式。
-- Windows 高对比度模式下状态标签保留边框；打印时隐藏按钮并展开折叠面板。
-- 语言选择使用原生 `<select>`，手机上弹出系统自带的选择器。
-
-`playwright.config.js` 把 `tests/compat.spec.js` 分别放在桌面 Chrome、Firefox、Safari（WebKit），iPhone 13、iPhone SE（320 px 宽）、iPad（WebKit），以及 Pixel 7、Galaxy S8（Chromium）上运行，逐一检查五种语言的渲染、语言切换与记忆、按浏览器语言自动选择、无横向滚动、触控目标不小于 24 px，以及旧浏览器和微信内置浏览器的提示。CI 会安装三种浏览器引擎并运行全部组合。
-
 ## 站点发现
 
 正式首页的 canonical、`robots.txt`、`sitemap.xml` 和 `llms.txt` 都指向 `https://ip0.hackx64.eu.org/`。如果更换正式域名，记得同步更新这些文件以及分析和巡检的站点地址。探测 iframe 使用 `X-Robots-Tag: noindex`，无需在 robots.txt 禁止抓取它。
@@ -142,12 +121,11 @@ node scripts/stamp.js
 ```sh
 node --test
 npm ci
-npx playwright install chromium firefox webkit
+npx playwright install chromium
 npm run test:browser
-npm run test:compat
 ```
 
-测试需要 Node.js 22 或更新版本。Node 测试覆盖解析、探测调度、CSP、资源哈希和多语言文案。Chromium 测试使用模拟端点，验证重试、缓存过期、首轮完成状态、沙盒测速和统计加载。兼容性测试在三种浏览器引擎和多种手机、平板配置上检查五种语言的界面。GitHub Actions 在每次推送和拉取请求时运行全部测试。
+测试需要 Node.js 22 或更新版本。Node 测试覆盖解析、探测调度、CSP 和资源哈希。Chromium 测试使用模拟端点，验证重试、缓存过期、首轮完成状态、沙盒测速和统计加载。GitHub Actions 在每次推送和拉取请求时运行两组测试。
 
 ## 分流验收
 
