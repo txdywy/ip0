@@ -961,6 +961,15 @@ enableWebrtc.addEventListener("click", () => {
   webrtcPending = true;
   startQueuedExtra();
 }, { once: true });
+// The speed test module loads the first time someone opens a speed card, so the many
+// visitors who never run one do not download or execute it. Its start buttons stay
+// disabled in the HTML until it has loaded; a failed load is retried on the next open.
+let speedModule = null;
+for (const card of document.querySelectorAll("[data-speed-engine]")) {
+  card.addEventListener("toggle", () => {
+    if (card.open) speedModule ??= import("./speed.js").catch(() => { speedModule = null; });
+  });
+}
 refresh.addEventListener("click", runChecks);
 runChecks();
 // The inline loading script attaches style.css. If something blocked that script, attach it here.

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v3.js", import.meta.url), "utf8");
+const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v4.js", import.meta.url), "utf8");
 async function runNdt(drive, stream = false) {
   const messages = [];
   const self = { postMessage: (m) => messages.push(JSON.parse(JSON.stringify(m))) };
@@ -56,4 +56,16 @@ test("NDT7 streams only throttled positive client measurements for the new displ
     {sample: {direction: "download", mbps: 17, elapsed: 4}},
     {sample: {direction: "upload", mbps: 10, elapsed: 2}},
   ]);
+});
+
+test("NDT7 keeps the last live reading when a direction drops before completing", async () => {
+  const result = await runNdt((c) => {
+    c.downloadMeasurement({ Source: "client", Data: { MeanClientMbps: 87, ElapsedTime: 6 } });
+    // The socket closed early: ndt7.js resolves without calling downloadComplete.
+    c.uploadStart();
+    c.uploadMeasurement({ Source: "client", Data: { MeanClientMbps: 12, ElapsedTime: 3 } });
+    c.uploadComplete({ LastClientMeasurement: { MeanClientMbps: 21 } });
+    return 0;
+  });
+  assert.deepEqual(result, { done: true, metrics: { download: 87, upload: 21 }, uploadSource: "client", partial: true });
 });

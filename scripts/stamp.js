@@ -17,10 +17,10 @@ export function stamp({ write = false } = {}) {
     ["lib.js", []],
     ["endpoints.js", ["lib.js"]],
     ["probe-runner.js", []],
-    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js"]],
+    ["speed.js", []],
+    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js", "speed.js"]],
     ["style.css", []],
     ["analytics.js", []],
-    ["speed.js", []],
   ];
   for (const [name, imports] of plan) {
     let content = read(name);
