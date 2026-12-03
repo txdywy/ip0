@@ -462,6 +462,29 @@ test("shows the loading screen with real progress before styles and scripts arri
   await mainDone(page);
 });
 
+test("explains an outdated browser instead of loading forever", async ({ context, page }) => {
+  const hits = await useFixtures(context);
+  // Without replaceChildren the inline script treats the browser as too old for the page modules.
+  await page.addInitScript(() => delete Element.prototype.replaceChildren);
+  await open(page);
+  await expect(page.locator("#boot-title")).toHaveText("当前浏览器版本过旧");
+  await expect(page.locator("#boot-step")).toHaveText("请升级浏览器，或改用新版 Chrome、Edge、Safari、Firefox 打开。");
+  await expect(page.locator("#boot-fill")).toBeHidden();
+  // An old browser gets no early probe requests.
+  expect(hits("uapis.cn/api/v1/network/myip")).toBe(0);
+});
+
+test.describe("in-app browsers", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/78.0 Mobile Safari/537.36 MicroMessenger/8.0.40" });
+  test("point WeChat users to a system browser when theirs is too old", async ({ context, page }) => {
+    await useFixtures(context);
+    await page.addInitScript(() => delete Element.prototype.replaceChildren);
+    await open(page);
+    await expect(page.locator("#boot-title")).toHaveText("当前浏览器版本过旧");
+    await expect(page.locator("#boot-step")).toHaveText("请点右上角「···」，选择「在浏览器打开」。");
+  });
+});
+
 test("offers a reload when a page file fails to load", async ({ context, page }) => {
   await useFixtures(context);
   await context.route(/\/assets\/style\.[a-f0-9]{10}\.css$/, (route) => route.abort());

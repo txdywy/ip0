@@ -32,6 +32,9 @@
   --hero-line: #62d6bb;
   --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
   font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* Stop iOS in landscape and some Android browsers from enlarging text on their own. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -60,6 +63,8 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); }
+/* No grey flash on tap, and no tap delay in older WebViews; focus rings stay for keyboards. */
+button, a, summary { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 a { color: inherit; text-underline-offset: .2em; }
 button { font: inherit; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -80,10 +85,8 @@ h2, h3, h4 { margin: 0; }
 h2 { font-size: 1.15rem; }
 h3 { font-size: 1rem; }
 .primary { padding: .65rem 1rem; border: 1px solid var(--accent); border-radius: .55rem; background: var(--accent); color: var(--card); font-weight: 650; }
-.primary:hover { background: var(--accent-hover); }
 .primary:disabled { opacity: .65; }
 .secondary { padding: .65rem .9rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--card); color: var(--accent); font-weight: 650; }
-.secondary:hover { border-color: var(--accent); }
 .copy-report { width: 100%; margin-bottom: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--card); color: var(--ink); font: .875rem / 1.5 var(--mono); }
 .toolbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -109,8 +112,6 @@ h3 { font-size: 1rem; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .retry { display: inline-grid; place-items: center; flex-shrink: 0; width: 1.85rem; height: 1.85rem; margin: -.3rem -.35rem -.3rem 0; padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--muted); transition: color .15s, background-color .15s, border-color .15s, opacity .15s; }
 .retry svg { width: 1rem; height: 1rem; transition: transform .35s ease; }
-.retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }
-.retry:hover:not(:disabled) svg { transform: rotate(-60deg); }
 .retry:active:not(:disabled) svg { transform: rotate(-120deg); }
 .retry:disabled { opacity: .4; }
 .retry[data-spinning] { opacity: 1; color: var(--accent); }
@@ -139,7 +140,6 @@ h3 { font-size: 1rem; }
 .address[data-state="loading"] .ip::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--skeleton-glow), transparent); animation: shimmer 1.2s linear infinite; will-change: transform; }
 .address[data-fresh] .ip { animation: reveal .35s ease-out; }
 .copy { padding: .25rem .45rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--card); color: var(--accent); font-size: .8125rem; white-space: nowrap; }
-.copy:hover:not(:disabled) { background: var(--ok); }
 .copy:disabled { color: var(--muted); }
 .copy-address { width: 100%; margin-top: .45rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--card); color: var(--ink); font: .875rem / 1.4 var(--mono); }
 
@@ -155,7 +155,6 @@ h3 { font-size: 1rem; }
 .details { margin: .6rem 0 0; color: var(--muted); line-height: 1.55; font-size: .8125rem; overflow-wrap: anywhere; }
 .endpoint { margin: .6rem 0 0; color: var(--muted); font: .875rem / 1.4 var(--mono); overflow-wrap: anywhere; }
 .endpoint a { display: inline-block; padding-block: .3rem; }
-.endpoint a:hover { color: var(--accent); }
 
 .progress { height: 4px; margin-top: .9rem; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progress span { display: block; height: 100%; width: calc(var(--done, 0) * 100%); background: var(--accent); transition: width .3s ease-out, opacity .6s; }
@@ -195,4 +194,14 @@ h3 { font-size: 1rem; }
   .hero-content { padding-block: 1rem 1.2rem; }
   .toolbar { flex-wrap: wrap; }
   .toolbar-actions { justify-content: flex-start; }
+}
+
+/* Hover styles only where a pointer can hover; on touch screens they would stick after a tap. */
+@media (hover: hover) {
+  .primary:hover { background: var(--accent-hover); }
+  .secondary:hover { border-color: var(--accent); }
+  .retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }
+  .retry:hover:not(:disabled) svg { transform: rotate(-60deg); }
+  .copy:hover:not(:disabled) { background: var(--ok); }
+  .endpoint a:hover { color: var(--accent); }
 }
