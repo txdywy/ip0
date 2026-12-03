@@ -1,0 +1,68 @@
+// Keep third-party WebSocket workers within a terminable, opt-in test.
+const module = { exports: {} };
+importScripts("./ndt7.js");
+
+const positive = (value) => Number.isFinite(value) && value > 0;
+function serverMbps(sample) {
+  const app = sample?.AppInfo;
+  if (!positive(app?.NumBytes) || !positive(app?.ElapsedTime)) return undefined;
+  // NDT7 AppInfo elapsed time is in microseconds: bits/µs is already Mbps.
+  return app.NumBytes * 8 / app.ElapsedTime;
+}
+
+self.onmessage = async () => {
+  self.onmessage = null;
+  const metrics = {};
+  let hadError = false;
+  let lastServerUpload;
+  let uploadSource;
+  let lastSampleAt = -Infinity;
+  const postSample = (direction, { Source, Data }) => {
+    if (Source !== "client" || !positive(Data?.MeanClientMbps) || !positive(Data.ElapsedTime)) return;
+    const now = performance.now();
+    if (now - lastSampleAt < 290) return;
+    lastSampleAt = now;
+    self.postMessage({ sample: { direction, mbps: Data.MeanClientMbps, elapsed: Data.ElapsedTime } });
+  };
+  const postStatus = (status) => self.postMessage({ status });
+  try {
+    const code = await module.exports.test({
+      userAcceptedDataPolicy: true,
+      protocol: "wss",
+      metadata: { client_name: "ip0", client_version: "3" },
+    }, {
+      serverDiscovery: () => postStatus("正在选择 M-Lab 节点…"),
+      downloadStart: () => postStatus("正在测试下载…"),
+      uploadStart: () => { lastSampleAt = -Infinity; postStatus("正在测试上传…"); },
+      downloadMeasurement: (data) => postSample("download", data),
+      downloadComplete: ({ LastClientMeasurement }) => {
+        const value = LastClientMeasurement?.MeanClientMbps;
+        if (positive(value)) metrics.download = value;
+      },
+      uploadMeasurement: (sample) => {
+        const { Source, Data } = sample;
+        postSample("upload", sample);
+        if (Source === "server") {
+          const value = serverMbps(Data);
+          if (positive(value)) lastServerUpload = value;
+        }
+      },
+      uploadComplete: ({ LastClientMeasurement, LastServerMeasurement }) => {
+        const server = serverMbps(LastServerMeasurement) ?? lastServerUpload;
+        const client = LastClientMeasurement?.MeanClientMbps;
+        if (positive(server)) {
+          uploadSource = "server";
+          metrics.upload = server;
+        } else if (positive(client)) {
+          // Official client reports bytes handed off minus bytes still buffered.
+          uploadSource = "client";
+          metrics.upload = client;
+        }
+      },
+      error: () => { hadError = true; },
+    });
+    self.postMessage({ done: true, metrics, uploadSource, partial: hadError || code !== 0 });
+  } catch {
+    self.postMessage({ done: true, metrics, uploadSource, partial: true });
+  }
+};

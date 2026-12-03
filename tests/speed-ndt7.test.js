@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v2.js", import.meta.url), "utf8");
-async function runNdt(drive) {
+const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v3.js", import.meta.url), "utf8");
+async function runNdt(drive, stream = false) {
   const messages = [];
   const self = { postMessage: (m) => messages.push(JSON.parse(JSON.stringify(m))) };
-  const context = { self, drive, assert };
+  const context = { self, drive, assert, performance: { now: () => 500 } };
   const simulate = `
     function importScripts() {
       module.exports.test = async (config, callbacks) => {
@@ -18,7 +18,7 @@ async function runNdt(drive) {
   `;
   runInNewContext(simulate + code, context);
   await self.onmessage();
-  return messages.at(-1);
+  return stream ? messages : messages.at(-1);
 }
 const good = { AppInfo: { NumBytes: 2_500_000, ElapsedTime: 1_000_000 } };
 
@@ -39,4 +39,21 @@ test("NDT7 labels a completed client estimate and never fabricates a failed uplo
   assert.equal(client.uploadSource, "client");
   const failed = await runNdt((c) => { c.error("upload failed"); return 16; });
   assert.deepEqual(failed, { done: true, metrics: {}, partial: true });
+});
+
+
+test("NDT7 streams only throttled positive client measurements for the new display", async () => {
+  const messages = await runNdt((c) => {
+    c.downloadMeasurement({Source: "server", Data: good});
+    c.downloadMeasurement({Source: "client", Data: {MeanClientMbps: 0, ElapsedTime: 1}});
+    c.downloadMeasurement({Source: "client", Data: {MeanClientMbps: 17, ElapsedTime: 4, NumBytes: 540000}});
+    c.downloadMeasurement({Source: "client", Data: {MeanClientMbps: 18, ElapsedTime: 5}});
+    c.uploadStart();
+    c.uploadMeasurement({Source: "client", Data: {MeanClientMbps: 10, ElapsedTime: 2, IPAddress: "fixture-not-forwarded"}});
+    return 0;
+  }, true);
+  assert.deepEqual(messages.filter(m => m.sample), [
+    {sample: {direction: "download", mbps: 17, elapsed: 4}},
+    {sample: {direction: "upload", mbps: 10, elapsed: 2}},
+  ]);
 });
