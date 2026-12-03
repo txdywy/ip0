@@ -180,7 +180,10 @@ export async function runHealthChecks({
           return { ...details, state: "unreachable", note: "IPv6 请求超时" };
         }
       }
-      return { ...details, state: "fail", note: error.name === "TimeoutError" ? "请求超时" : error.message };
+      const reason = error.name === "TimeoutError" ? "请求超时" : error.message;
+      // The runner sits outside mainland China, so a China-only endpoint failing here proves nothing.
+      if (provider.region === "cn") return { ...details, state: "unverified", note: `仅对中国大陆访客开放，境外运行器无法验证（${reason}）` };
+      return { ...details, state: "fail", note: reason };
     }
   }));
 

@@ -155,3 +155,17 @@ test("the UDP client can complete a Binding transaction against a local fixture"
   const result = await checkStun({ url: `stun:127.0.0.1:${server.address().port}`, stack: "IPv4" });
   assert.deepEqual(result, { state: "ok", note: "UDP Binding 回显 IPv4" });
 });
+
+test("a China-only endpoint failing abroad is unverified, not a failure", async () => {
+  const results = await runHealthChecks({
+    ipv6: false,
+    geo: [],
+    probeGroups: {
+      domestic: { IPv4: [{ ...probe("https://myip.ipip.net/json", "dual"), region: "cn" }, probe("https://uapis.cn/api", "IPv4")] },
+    },
+    request: async (url) => new Response("Bad Gateway", { status: 502, headers: { "access-control-allow-origin": "*" } }),
+  });
+  assert.deepEqual(results.map(({ state }) => state), ["unverified", "fail"]);
+  assert.match(results[0].note, /仅对中国大陆访客开放.*HTTP 502/);
+  assert.equal(formatReport(results).failed, 1);
+});
