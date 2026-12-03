@@ -253,18 +253,64 @@ h3 { font-size: 1rem; }
 .speed-status { min-height: 1.45em; margin: 0; font-weight: 650; color: var(--ink); }
 .speed-wait { min-height: 2.65em; margin: .24rem 0 0; line-height: 1.35; font-size: .78rem; }
 .speed-signal-viz { min-width: 0; text-align: right; color: var(--muted); font-size: .68rem; white-space: nowrap; }
-.speed-trace { block-size: clamp(2.25rem, 5vw, 3.5rem); display: grid; align-items: end; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; direction: ltr; border-bottom: 1px solid var(--line); margin-bottom: .23rem; }
+.speed-trace { position: relative; margin-top: .8rem; block-size: clamp(2.25rem, 5vw, 3.5rem); display: grid; align-items: end; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; direction: ltr; border-bottom: 1px solid var(--line); margin-bottom: .23rem; }
 .speed-trace b { height: 100%; display: block; border-radius: 3px 3px 0 0; opacity: 0; transform: scaleY(.07); transform-origin: bottom; transition: transform .36s ease-out, opacity .26s ease; }
 .speed-trace b[data-sample] { background: linear-gradient(0deg, var(--signal-mid), var(--sample-tint, var(--signal-accent))); opacity: .72; transform: scaleY(var(--speed-sample)); }
-.speed-trace b[data-sample][data-tone="1"] { --sample-tint: #177a72; }
-.speed-trace b[data-sample][data-tone="2"] { --sample-tint: #6156a2; }
-.speed-trace b[data-sample][data-tone="3"] { --sample-tint: #3b6ea3; }
+.speed-trace [data-tone="1"] { --sample-tint: #177a72; }
+.speed-trace [data-tone="2"] { --sample-tint: #6156a2; }
+.speed-trace [data-tone="3"] { --sample-tint: #3b6ea3; }
 @media (prefers-color-scheme: dark) {
-  .speed-trace b[data-sample][data-tone="1"] { --sample-tint: #6acbbb; }
-  .speed-trace b[data-sample][data-tone="2"] { --sample-tint: #b1a6e8; }
-  .speed-trace b[data-sample][data-tone="3"] { --sample-tint: #84a8ed; }
+  .speed-trace [data-tone="1"] { --sample-tint: #6acbbb; }
+  .speed-trace [data-tone="2"] { --sample-tint: #b1a6e8; }
+  .speed-trace [data-tone="3"] { --sample-tint: #84a8ed; }
 }
 .speed-trace b[data-latest] { opacity: 1; }
+
+/* Decorative only: the chart keeps its height and the label never pushes the card. */
+.speed-sample-burst { position: absolute; inset: 0; pointer-events: none; --sample-bubble-half: min(3.1rem, 50%); }
+.speed-sample-bubble {
+  position: absolute;
+  left: clamp(var(--sample-bubble-half), var(--sample-x), 100% - var(--sample-bubble-half));
+  bottom: calc(var(--sample-y) + .24rem);
+  translate: -50% 0;
+  inline-size: min(6.2rem, 100%);
+  padding: .12rem .25rem;
+  box-sizing: border-box;
+  border: 1px solid var(--sample-tint, var(--signal-accent));
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 .2rem .65rem var(--signal-low);
+  text-align: center;
+  font: 750 .74rem/1.2 var(--mono);
+  animation: speed-sample-lift .92s both;
+}
+.speed-sample-bubble small { font-size: .63rem; color: var(--muted); }
+.speed-sample-burst::after {
+  content: "";
+  position: absolute;
+  left: var(--sample-x);
+  bottom: var(--sample-y);
+  width: .2rem;
+  height: .2rem;
+  border-radius: 50%;
+  color: var(--sample-tint, var(--signal-accent));
+  background: currentColor;
+  box-shadow: -.4rem -.28rem 0 -.035rem, .4rem -.32rem 0 -.025rem, .02rem -.55rem 0 -.04rem;
+  animation: speed-sample-spark .92s both;
+}
+@keyframes speed-sample-lift {
+  0% { opacity: .85; transform: translateY(.24rem) scale(.88); }
+  27%, 63% { opacity: 1; transform: translateY(-.31rem) scale(1); }
+  78% { opacity: .85; transform: translateY(-.44rem) scale(.98); }
+  100% { opacity: 0; transform: translateY(-.68rem) scale(.94); }
+}
+@keyframes speed-sample-spark {
+  0%, 59% { opacity: 0; transform: translate(-50%, -.32rem) scale(.4); }
+  74% { opacity: .9; }
+  100% { opacity: 0; transform: translate(-50%, -1.12rem) scale(1.65); }
+}
+
 
 .speed-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin: 0; }
 .speed-metrics > div { padding: .65rem; min-width: 0; background: var(--chip); color: var(--chip-ink); border-radius: .6rem; }
@@ -276,5 +322,7 @@ h3 { font-size: 1rem; }
 .speed-metrics dd[data-speed-upload-note] { font-weight: 450; font-size: .75rem; }
 @media (prefers-reduced-motion: reduce) {
   .speed-steps li, .speed-track-fill, .speed-track-buffer, .speed-trace b { transition: none; }
+  .speed-sample-bubble { animation: none; }
+  .speed-sample-burst::after { content: none; }
   .speed-card[data-speed-state="running"] .speed-track-buffer::after { animation: none; }
 }

@@ -91,8 +91,28 @@ function setSignal(card, mode) {
   if (label.textContent !== signalLabels[mode]) label.textContent = signalLabels[mode];
 }
 
+
+function paintSampleBubble(trace, latest, run, sample, height) {
+  const bubble = document.createElement("span");
+  bubble.className = "speed-sample-burst";
+  bubble.dataset.tone = latest.dataset.tone;
+  const center = (run.samples.length - 0.5) / traceLength;
+  // Match the bar's center, including the fixed 2px grid gaps.
+  bubble.style.setProperty("--sample-x", `calc(${center * 100}% + ${center * 2 - 1}px)`);
+  bubble.style.setProperty("--sample-y", `${height * 100}%`);
+  const value = document.createElement("span");
+  value.className = "speed-sample-bubble";
+  value.textContent = sample < 0.1 || sample >= 10000 ? sample.toPrecision(2) : speedNumber.format(sample);
+  const unit = document.createElement("small");
+  unit.textContent = run.phase === "latency" ? "ms" : "Mbps";
+  value.append(" ", unit);
+  bubble.append(value);
+  trace.append(bubble);
+}
+
 function paintTrace(run) {
   const trace = run.card.querySelector("[data-speed-trace]");
+  trace.querySelector(".speed-sample-burst")?.remove();
   // Create the small fixed row once; empty cells never impersonate samples.
   if (!trace.firstElementChild) {
     trace.append(...Array.from({ length: traceLength }, () => document.createElement("b")));
@@ -110,7 +130,9 @@ function paintTrace(run) {
     }
     // Keep a sample's tone stable when the bounded history scrolls.
     bar.dataset.tone = (run.sampleCount - activeLength + i) % traceToneCount;
-    bar.style.setProperty("--speed-sample", (0.13 + 0.82 * Math.sqrt(sample / ceiling)).toFixed(3));
+    const height = 0.13 + 0.82 * Math.sqrt(sample / ceiling);
+    bar.style.setProperty("--speed-sample", height.toFixed(3));
+    if (i === activeLength - 1) paintSampleBubble(trace, bar, run, sample, height);
   }
 }
 
