@@ -14,10 +14,11 @@ export function stamp({ write = false } = {}) {
   const fingerprint = {};
   const output = {};
   const plan = [
-    ["lib.js", []],
-    ["endpoints.js", ["lib.js"]],
-    ["probe-runner.js", []],
-    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js"]],
+    ["i18n.js", []],
+    ["lib.js", ["i18n.js"]],
+    ["endpoints.js", ["i18n.js", "lib.js"]],
+    ["probe-runner.js", ["i18n.js"]],
+    ["app.js", ["i18n.js", "lib.js", "endpoints.js", "probe-runner.js"]],
     ["style.css", []],
     ["analytics.js", []],
   ];

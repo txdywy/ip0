@@ -9,17 +9,24 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ip0.hackx64.eu.org/">
   <link rel="canonical" href="https://ip0.hackx64.eu.org/">
+  <link rel="alternate" hreflang="zh-CN" href="https://ip0.hackx64.eu.org/?lang=zh-CN">
+  <link rel="alternate" hreflang="zh-TW" href="https://ip0.hackx64.eu.org/?lang=zh-TW">
+  <link rel="alternate" hreflang="en" href="https://ip0.hackx64.eu.org/?lang=en">
+  <link rel="alternate" hreflang="ja" href="https://ip0.hackx64.eu.org/?lang=ja">
+  <link rel="alternate" hreflang="ko" href="https://ip0.hackx64.eu.org/?lang=ko">
+  <link rel="alternate" hreflang="x-default" href="https://ip0.hackx64.eu.org/">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.1fc2fa2862.css" as="style">
-  <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
-  <link rel="modulepreload" href="./assets/endpoints.9a6d1c2f8d.js">
-  <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
+  <link rel="preload" href="./assets/style.3774e90b25.css" as="style">
+  <link rel="modulepreload" href="./assets/i18n.a3a69d1099.js">
+  <link rel="modulepreload" href="./assets/lib.cbf536884c.js">
+  <link rel="modulepreload" href="./assets/endpoints.1ab5f6e0db.js">
+  <link rel="modulepreload" href="./assets/probe-runner.91d26f0981.js">
   <script defer src="./assets/analytics.8b0b225297.js"></script>
-  <script type="module" src="./assets/app.d9e149eaef.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.1fc2fa2862.css"></noscript>
+  <script type="module" src="./assets/app.2c214c5e0d.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.3774e90b25.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -62,9 +69,36 @@
     }
   </style>
   <script>
+    // 这段内联脚本只用 Chrome 55、Safari 11 也能解析的语法（不用 ?.、??、??=、无参数 catch），
+    // 好让过旧的浏览器至少能看到提示，而不是一直转圈。
+
+    // 语言：?lang= 参数 → 已保存的选择 → 浏览器语言，其余语言用英文。规则须与 i18n.js 的 pickLocale 一致（tests/i18n.test.js 会核对）。
+    // @locale-start
+    (function () {
+      var supported = ["zh-CN", "zh-TW", "en", "ja", "ko"];
+      var query = "";
+      var stored = "";
+      try { query = new URLSearchParams(location.search).get("lang") || ""; } catch (error) {}
+      try { stored = localStorage.getItem("ip0:lang") || ""; } catch (error) {}
+      var languages = navigator.languages && navigator.languages.length ? navigator.languages : navigator.language ? [navigator.language] : [];
+      var lang = supported.indexOf(query) >= 0 ? query : supported.indexOf(stored) >= 0 ? stored : "";
+      for (var index = 0; !lang && index < languages.length; index += 1) {
+        var tag = String(languages[index]).toLowerCase();
+        if (tag.indexOf("zh") === 0) lang = /hant|-tw|-hk|-mo/.test(tag) ? "zh-TW" : "zh-CN";
+        else if (tag.indexOf("en") === 0) lang = "en";
+        else if (tag.indexOf("ja") === 0) lang = "ja";
+        else if (tag.indexOf("ko") === 0) lang = "ko";
+      }
+      window.ip0Locale = lang || (languages.length ? "en" : "zh-CN");
+      document.documentElement.lang = window.ip0Locale;
+      // 页面模块需要 Chrome/Edge 86+、Safari 14+、Firefox 79+（??=、replaceChildren、BigInt）。
+      window.ip0Legacy = !("noModule" in HTMLScriptElement.prototype && typeof BigInt === "function" && "replaceChildren" in Element.prototype);
+    })();
+    // @locale-end
+
     // 提前探测：HTML 一到就发出各行主端点的请求，不等模块脚本下载执行；app.js 加载后直接接手结果。
     // 列表须与 endpoints.js 中各行第一个 json/text 端点一致（tests/config.test.js 会检查）。
-    window.ip0Early = new Map([
+    window.ip0Early = new Map(window.ip0Legacy ? [] : [
       "https://uapis.cn/api/v1/network/myip",
       "https://api.ipify.org/?format=json",
       "https://api6.ipify.org/?format=json",
@@ -78,7 +112,7 @@
       const timeoutMs = 10000;
       let aborted;
       const abort = (reason = "cancelled") => {
-        aborted ??= reason;
+        if (!aborted) aborted = reason;
         controller.abort();
       };
       const timer = setTimeout(() => abort("timeout"), timeoutMs);
@@ -87,16 +121,25 @@
           const body = response.ok ? await response.text() : "";
           const ms = elapsed();
           return aborted || ms >= timeoutMs
-            ? { error: aborted ?? "timeout", ms }
+            ? { error: aborted || "timeout", ms }
             : { ok: response.ok, status: response.status, body, ms };
         })
-        .catch(() => ({ error: aborted ?? "network", ms: elapsed() }))
+        .catch(() => ({ error: aborted || "network", ms: elapsed() }))
         .finally(() => clearTimeout(timer));
       return [url, { started, promise, abort }];
     }));
 
     // 首屏加载画面：内联在 HTML 里，先于样式和脚本显示，进度只随真实加载步骤前进。
     (() => {
+      const text = {
+        "zh-CN": { title: "正在连接检测节点", bar: "页面加载进度", styles: "页面已送达，正在加载样式", scripts: "正在加载检测脚本", ui: "正在准备检测界面", start: "开始检测", failed: "有文件没能加载下来", check: "请检查网络后", slow: "网络有点慢，已等待 {s} 秒，马上就好", stuck: "已等待 {s} 秒，网络可能不太稳定", reload: "重新加载", old: "当前浏览器版本过旧", upgrade: "请升级浏览器，或改用新版 Chrome、Edge、Safari、Firefox 打开。", inApp: "请点右上角「···」，选择「在浏览器打开」。" },
+        "zh-TW": { title: "正在連線偵測節點", bar: "頁面載入進度", styles: "頁面已送達，正在載入樣式", scripts: "正在載入偵測指令碼", ui: "正在準備偵測介面", start: "開始偵測", failed: "有檔案沒能載入", check: "請檢查網路後", slow: "網路有點慢，已等待 {s} 秒，馬上就好", stuck: "已等待 {s} 秒，網路可能不太穩定", reload: "重新載入", old: "目前瀏覽器版本過舊", upgrade: "請更新瀏覽器，或改用新版 Chrome、Edge、Safari、Firefox 開啟。", inApp: "請點右上角「···」，選擇「在瀏覽器開啟」。" },
+        "en": { title: "Connecting to the test endpoints", bar: "Page loading progress", styles: "Page received, loading styles", scripts: "Loading the check scripts", ui: "Preparing the checks", start: "Starting the checks", failed: "Some files failed to load", check: "Check your network, then", slow: "The network is slow; waited {s} s, almost there", stuck: "Waited {s} s; the network may be unstable", reload: "Reload", old: "This browser is too old", upgrade: "Update it, or open this page in a recent Chrome, Edge, Safari or Firefox.", inApp: "Tap ··· in the top right and choose Open in Browser." },
+        "ja": { title: "テスト先に接続しています", bar: "ページの読み込み状況", styles: "ページを受信し、スタイルを読み込み中", scripts: "チェック用スクリプトを読み込み中", ui: "チェックの準備中", start: "チェックを開始", failed: "一部のファイルを読み込めませんでした", check: "ネットワークを確認してから", slow: "ネットワークが遅いようです。{s} 秒経過、もう少しです", stuck: "{s} 秒経過。ネットワークが不安定かもしれません", reload: "再読み込み", old: "このブラウザーは古すぎます", upgrade: "ブラウザーを更新するか、最新の Chrome・Edge・Safari・Firefox で開いてください。", inApp: "右上の「···」から「ブラウザで開く」を選んでください。" },
+        "ko": { title: "테스트 서버에 연결 중", bar: "페이지 로드 진행률", styles: "페이지를 받았습니다. 스타일 로드 중", scripts: "확인 스크립트 로드 중", ui: "확인 준비 중", start: "확인 시작", failed: "일부 파일을 불러오지 못했습니다", check: "네트워크를 확인한 뒤", slow: "네트워크가 느립니다. {s}초 경과, 곧 끝납니다", stuck: "{s}초 경과. 네트워크가 불안정할 수 있습니다", reload: "다시 불러오기", old: "브라우저가 너무 오래되었습니다", upgrade: "브라우저를 업데이트하거나 최신 Chrome, Edge, Safari, Firefox로 여세요.", inApp: "오른쪽 위 ··· 를 눌러 브라우저에서 열기를 선택하세요." },
+      }[window.ip0Locale] || {};
+      // 微信、QQ、微博、支付宝、钉钉等内置浏览器可以引导用户改用系统浏览器打开。
+      const inApp = /MicroMessenger|QQ\/|Weibo|AlipayClient|DingTalk|Lark|FBAN|FBAV|Instagram|Line\//i.test(navigator.userAgent);
       const root = document.documentElement;
       root.classList.add("booting");
       const byId = (id) => document.getElementById(id);
@@ -108,33 +151,52 @@
       let ready = false;
       let failed = false;
       let finished = false;
+      let labelled = false;
+
+      function label() {
+        const title = byId("boot-title");
+        const bar = byId("boot-bar");
+        const reload = byId("boot-reload");
+        if (labelled || !title || !bar || !reload || !text.title) return;
+        labelled = true;
+        title.textContent = window.ip0Legacy ? text.old : text.title;
+        bar.setAttribute("aria-label", text.bar);
+        reload.textContent = text.reload;
+      }
 
       function render() {
         const fill = byId("boot-fill");
         const step = byId("boot-step");
         if (!fill || !step || finished) return;
+        label();
+        if (window.ip0Legacy) {
+          fill.parentNode.hidden = true;
+          if (text.title) step.textContent = inApp ? text.inApp : text.upgrade;
+          return;
+        }
         const loadedScripts = scripts.length ? (scripts.length - pending.size) / scripts.length : 1;
         const share = .12 + (cssDone ? .22 : 0) + loadedScripts * .48 + (ready ? .18 : 0);
         fill.style.transform = `scaleX(${Math.min(share, 1)})`;
         fill.parentNode.setAttribute("aria-valuenow", String(Math.round(share * 100)));
+        if (!text.title) return;
         const files = ` · ${total - pending.size - (cssDone ? 0 : 1)} / ${total}`;
-        step.textContent = failed ? "有文件没能加载下来"
-          : ready && cssDone ? "开始检测"
-          : !cssDone ? "页面已送达，正在加载样式" + files
-          : pending.size ? "正在加载检测脚本" + files
-          : "正在准备检测界面" + files;
+        step.textContent = failed ? text.failed
+          : ready && cssDone ? text.start
+          : !cssDone ? text.styles + files
+          : pending.size ? text.scripts + files
+          : text.ui + files;
         wait();
       }
 
       function wait() {
         const slow = byId("boot-slow");
-        const text = byId("boot-wait");
+        const note = byId("boot-wait");
         const button = byId("boot-reload");
-        if (!slow || !text || !button || finished) return;
+        if (!slow || !note || !button || finished || window.ip0Legacy) return;
         const seconds = Math.floor(performance.now() / 1000);
-        if (failed) text.textContent = "请检查网络后";
-        else if (seconds >= 15) text.textContent = `已等待 ${seconds} 秒，网络可能不太稳定`;
-        else if (seconds >= 4) text.textContent = `网络有点慢，已等待 ${seconds} 秒，马上就好`;
+        if (failed) note.textContent = text.check;
+        else if (seconds >= 15) note.textContent = text.stuck.replace("{s}", seconds);
+        else if (seconds >= 4) note.textContent = text.slow.replace("{s}", seconds);
         else return;
         slow.hidden = false;
         button.hidden = !(failed || seconds >= 15);
@@ -172,7 +234,7 @@
       }
       try {
         new PerformanceObserver((list) => list.getEntries().forEach((entry) => loaded(entry.name))).observe({ type: "resource", buffered: true });
-      } catch {}
+      } catch (error) {}
 
       if (css) {
         const sheet = document.createElement("link");
@@ -202,7 +264,8 @@
       document.addEventListener("readystatechange", render);
       const timer = setInterval(wait, 1000);
     })();
-  </script>
+  
+</script>
   <title>ip0 · 出口 IP 检测</title>
 </head>
 <body>
@@ -212,116 +275,119 @@
       <span class="boot-orbit"><span class="boot-dot"></span><span class="boot-dot"></span><span class="boot-dot"></span></span>
       <b class="boot-word">ip<i>0</i></b>
     </div>
-    <p class="boot-title">正在连接检测节点</p>
-    <div class="boot-bar" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12"><span id="boot-fill"></span></div>
+    <p class="boot-title" id="boot-title">正在连接检测节点</p>
+    <div class="boot-bar" id="boot-bar" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12"><span id="boot-fill"></span></div>
     <p class="boot-step" id="boot-step" role="status">页面已送达，正在加载样式</p>
     <p class="boot-slow" id="boot-slow" hidden><span id="boot-wait"></span> <button type="button" id="boot-reload" hidden>重新加载</button></p>
   </div>
   <header class="hero">
     <div class="wrap hero-content">
-      <a class="wordmark" href="./" aria-label="ip0 首页">ip<span>0</span></a>
-      <h1>出口 IP 检测</h1>
-      <p>比较浏览器访问不同服务时使用的公网出口。</p>
+      <div class="hero-top">
+        <a class="wordmark" href="./" aria-label="ip0 首页" data-i18n-attr="aria-label:hero.home">ip<span>0</span></a>
+        <select id="lang" class="lang-select" aria-label="语言" data-i18n-attr="aria-label:lang.label"></select>
+      </div>
+      <h1 data-i18n="hero.title">出口 IP 检测</h1>
+      <p data-i18n="hero.lead">比较浏览器访问不同服务时使用的公网出口。</p>
     </div>
   </header>
 
   <main class="wrap">
-    <nav class="glance" id="glance" aria-label="IPv4 结果概览" hidden></nav>
+    <nav class="glance" id="glance" aria-label="IPv4 结果概览" data-i18n-attr="aria-label:glance.label" hidden></nav>
 
     <div class="toolbar">
-      <h2>IPv4 出口</h2>
+      <h2 data-i18n="toolbar.ipv4">IPv4 出口</h2>
       <div class="toolbar-actions">
-        <button type="button" id="copy-all" class="secondary">复制结果</button>
-        <button type="button" id="refresh" class="primary">重新检测</button>
+        <button type="button" id="copy-all" class="secondary" data-i18n="copy.all">复制结果</button>
+        <button type="button" id="refresh" class="primary" data-i18n="refresh">重新检测</button>
       </div>
     </div>
 
-    <textarea id="copy-report" class="copy-report" aria-label="检测报告" rows="8" readonly hidden></textarea>
+    <textarea id="copy-report" class="copy-report" aria-label="检测报告" data-i18n-attr="aria-label:report.label" rows="8" readonly hidden></textarea>
     <p id="copy-feedback" class="visually-hidden" role="status"></p>
 
     <div class="results">
       <section class="card" id="domestic" aria-labelledby="domestic-title">
-        <h3 id="domestic-title">从国内测试</h3>
-        <p class="hint">国内测试服务看到的出口 IP</p>
+        <h3 id="domestic-title" data-i18n="card.domestic.title">从国内测试</h3>
+        <p class="hint" data-i18n="card.domestic.hint">国内测试服务看到的出口 IP</p>
         <div data-slot></div>
       </section>
 
       <section class="card" id="overseas" aria-labelledby="overseas-title">
-        <h3 id="overseas-title">从海外测试</h3>
-        <p class="hint">海外测试服务看到的出口 IP</p>
+        <h3 id="overseas-title" data-i18n="card.overseas.title">从海外测试</h3>
+        <p class="hint" data-i18n="card.overseas.hint">海外测试服务看到的出口 IP</p>
         <div data-slot></div>
       </section>
 
       <section class="card" id="google" aria-labelledby="google-title">
-        <h3 id="google-title">Google DNS 网段</h3>
-        <p class="hint">Google DNS 回显的部分地址</p>
+        <h3 id="google-title" data-i18n="card.google.title">Google DNS 网段</h3>
+        <p class="hint" data-i18n="card.google.hint">Google DNS 回显的部分地址</p>
         <div data-slot></div>
-        <p class="endpoint"><a href="https://toolbox.googleapps.com/apps/browserinfo/" target="_blank" rel="noreferrer">查看 Google HTTPS 出口 IP</a></p>
+        <p class="endpoint"><a href="https://toolbox.googleapps.com/apps/browserinfo/" target="_blank" rel="noreferrer" data-i18n="card.google.link">查看 Google HTTPS 出口 IP</a></p>
       </section>
     </div>
 
     <div id="progress" class="progress" aria-hidden="true"><span></span></div>
-    <p class="summary"><span id="summary" role="status">正在准备检测…</span><span id="summary-progress" aria-hidden="true"></span></p>
-    <noscript>启用 JavaScript 后即可运行出口检测。</noscript>
+    <p class="summary"><span id="summary" role="status" data-i18n="summary.preparing">正在准备检测…</span><span id="summary-progress" aria-hidden="true"></span></p>
+    <noscript><p>启用 JavaScript 后即可运行出口检测。Enable JavaScript to run the exit checks.</p></noscript>
 
     <section class="verdict" aria-labelledby="verdict-title">
-      <h2 id="verdict-title">分流诊断</h2>
+      <h2 id="verdict-title" data-i18n="verdict.title">分流诊断</h2>
       <ul class="verdict-lines" id="verdict-lines" aria-live="polite"></ul>
     </section>
 
     <details class="panel" id="ipv6-panel">
-      <summary><span>IPv6 出口</span><span id="ipv6-count" class="status">等待检测</span></summary>
+      <summary><span data-i18n="panel.ipv6">IPv6 出口</span><span id="ipv6-count" class="status" data-i18n="status.waiting">等待检测</span></summary>
       <div class="results compact">
-        <section class="card" id="domestic-v6" aria-label="国内 IPv6">
-          <h3>从国内测试</h3>
+        <section class="card" id="domestic-v6" aria-label="国内 IPv6" data-i18n-attr="aria-label:card.domestic.ipv6">
+          <h3 data-i18n="card.domestic.title">从国内测试</h3>
           <div data-slot></div>
         </section>
-        <section class="card" id="overseas-v6" aria-label="海外 IPv6">
-          <h3>从海外测试</h3>
+        <section class="card" id="overseas-v6" aria-label="海外 IPv6" data-i18n-attr="aria-label:card.overseas.ipv6">
+          <h3 data-i18n="card.overseas.title">从海外测试</h3>
           <div data-slot></div>
         </section>
-        <section class="card" id="google-v6" aria-label="Google IPv6">
-          <h3>Google DNS 网段</h3>
+        <section class="card" id="google-v6" aria-label="Google IPv6" data-i18n-attr="aria-label:card.google.ipv6">
+          <h3 data-i18n="card.google.title">Google DNS 网段</h3>
           <div data-slot></div>
         </section>
       </div>
     </details>
 
     <details class="panel" id="extra-panel">
-      <summary><span>更多检测</span><span id="extra-count" class="status">等待检测</span></summary>
+      <summary><span data-i18n="panel.extra">更多检测</span><span id="extra-count" class="status" data-i18n="status.waiting">等待检测</span></summary>
       <div class="results compact">
         <section class="card" id="aws" aria-labelledby="aws-title">
-          <h3 id="aws-title">从 AWS 测试</h3>
-          <p class="hint">Amazon checkip 看到的 IP</p>
+          <h3 id="aws-title" data-i18n="card.aws.title">从 AWS 测试</h3>
+          <p class="hint" data-i18n="card.aws.hint">Amazon checkip 看到的 IP</p>
           <div data-slot></div>
         </section>
         <section class="card" id="cloudflare" aria-labelledby="cloudflare-title">
-          <h3 id="cloudflare-title">从 Cloudflare 测试</h3>
-          <p class="hint">按 IP 地址访问 1.1.1.1 和 2606:4700:4700::1111 的 trace</p>
+          <h3 id="cloudflare-title" data-i18n="card.cloudflare.title">从 Cloudflare 测试</h3>
+          <p class="hint" data-i18n="card.cloudflare.hint">按 IP 地址访问 1.1.1.1 和 2606:4700:4700::1111 的 trace</p>
           <div data-slot></div>
         </section>
         <section class="card" id="webrtc" aria-labelledby="webrtc-title">
-          <h3 id="webrtc-title">从 WebRTC 测试</h3>
-          <p class="hint">手动启用后，Cloudflare 或 Google 的 STUN 服务器会看到这条 UDP 路径的出口 IP。只在当前页面启用。</p>
-          <button class="secondary" type="button" id="enable-webrtc">启用 WebRTC 检测</button>
+          <h3 id="webrtc-title" data-i18n="card.webrtc.title">从 WebRTC 测试</h3>
+          <p class="hint" data-i18n="card.webrtc.hint">手动启用后，Cloudflare 或 Google 的 STUN 服务器会看到这条 UDP 路径的出口 IP。只在当前页面启用。</p>
+          <button class="secondary" type="button" id="enable-webrtc" data-i18n="card.webrtc.enable">启用 WebRTC 检测</button>
           <div data-slot></div>
         </section>
       </div>
     </details>
 
     <details class="panel notes">
-      <summary>如何解读结果</summary>
+      <summary data-i18n="notes.title">如何解读结果</summary>
       <div>
-        <p>浏览器访问不同目的地时，可能使用不同出口。IPv4 和 IPv6 分别发起请求。未取得结果也可能是端点暂时不可用。</p>
-        <p>第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。<code>dns.google</code> 同时有 IPv4 和 IPv6 地址，两行共用这一次请求，它返回哪一类地址，就计入哪一行；IPv4 行没拿到结果时改用 <code>8.8.8.8</code>，这是 IP 地址，按域名分流的代理规则对它不起作用。</p>
-        <p>每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效。</p>
-        <p>延迟标签显示浏览器从发出请求到收到回显的耗时，可能包含 DNS 解析、建立连接和代理转发。第二次回显与首次一致时显示复测耗时，否则显示首次耗时。</p>
-        <p>“更多检测”里，AWS IPv6 使用双栈端点。如果本次走了 IPv4，页面会标明 IPv6 未验证。Cloudflare 优先按 IP 地址请求公共 DNS 的 trace 页面，两个 IP 都失败时才改用域名。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。结果会显示接入节点和 WARP 状态。</p>
-        <p>WebRTC 栏通过 Cloudflare 或 Google 的 STUN 服务分别检测 IPv4 和 IPv6。默认不发送 STUN 请求。手动启用后，每行显示本次取得的首个匹配地址。未取得回显时，该地址族标为“未验证”。</p>
-        <p>“分流诊断”比较各项检测实际取得的出口和 Google DNS 回显网段。WebRTC 按地址族与对应的网页出口比较。“复制结果”会生成包含当前结果、失败原因和诊断的文本报告。</p>
-        <p>归属地和运营商来自免费 IP 数据库 ipwho.is，查询失败时改用 ipapi.is；国内栏直接使用探测端点自带的归属地。Google 栏按网段的首个地址查询。</p>
-        <p>浏览器向探测服务发送请求。需要查询归属地时，检测到的 IP 会发送给 ipwho.is 或 ipapi.is。归属地缓存仅保留在当前页面的内存中，最多复用 24 小时。</p>
-        <p>正式站使用 Google Analytics 和 Cloudflare Web Analytics 统计页面访问，检测出的 IP 和网段不作为统计事件发送。</p>
+        <p data-i18n-html="notes.1">浏览器访问不同目的地时，可能使用不同出口。IPv4 和 IPv6 分别发起请求。未取得结果也可能是端点暂时不可用。</p>
+        <p data-i18n-html="notes.2">第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。<code>dns.google</code> 同时有 IPv4 和 IPv6 地址，两行共用这一次请求，它返回哪一类地址，就计入哪一行；IPv4 行没拿到结果时改用 <code>8.8.8.8</code>，这是 IP 地址，按域名分流的代理规则对它不起作用。</p>
+        <p data-i18n-html="notes.3">每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效。</p>
+        <p data-i18n-html="notes.4">延迟标签显示浏览器从发出请求到收到回显的耗时，可能包含 DNS 解析、建立连接和代理转发。第二次回显与首次一致时显示复测耗时，否则显示首次耗时。</p>
+        <p data-i18n-html="notes.5">“更多检测”里，AWS IPv6 使用双栈端点。如果本次走了 IPv4，页面会标明 IPv6 未验证。Cloudflare 优先按 IP 地址请求公共 DNS 的 trace 页面，两个 IP 都失败时才改用域名。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。结果会显示接入节点和 WARP 状态。</p>
+        <p data-i18n-html="notes.6">WebRTC 栏通过 Cloudflare 或 Google 的 STUN 服务分别检测 IPv4 和 IPv6。默认不发送 STUN 请求。手动启用后，每行显示本次取得的首个匹配地址。未取得回显时，该地址族标为“未验证”。</p>
+        <p data-i18n-html="notes.7">“分流诊断”比较各项检测实际取得的出口和 Google DNS 回显网段。WebRTC 按地址族与对应的网页出口比较。“复制结果”会生成包含当前结果、失败原因和诊断的文本报告。</p>
+        <p data-i18n-html="notes.8">归属地和运营商来自免费 IP 数据库 ipwho.is，查询失败时改用 ipapi.is；国内栏直接使用探测端点自带的归属地。Google 栏按网段的首个地址查询。</p>
+        <p data-i18n-html="notes.9">浏览器向探测服务发送请求。需要查询归属地时，检测到的 IP 会发送给 ipwho.is 或 ipapi.is。归属地缓存仅保留在当前页面的内存中，最多复用 24 小时。</p>
+        <p data-i18n-html="notes.10">正式站使用 Google Analytics 和 Cloudflare Web Analytics 统计页面访问，检测出的 IP 和网段不作为统计事件发送。</p>
       </div>
     </details>
   </main>
@@ -332,17 +398,17 @@
         <span class="family" data-family></span>
         <span class="chips">
           <span class="latency" data-latency hidden><span data-latency-value></span><small data-latency-first></small></span>
-          <span class="status" data-status>等待检测</span>
+          <span class="status" data-status data-i18n="status.waiting">等待检测</span>
         </span>
       </div>
       <div class="readout">
         <p class="ip" data-ip></p>
-        <button type="button" class="copy" data-copy disabled>复制</button>
+        <button type="button" class="copy" data-copy disabled data-i18n="row.copy">复制</button>
       </div>
       <input class="copy-address" type="text" readonly hidden>
       <p class="geo" data-geo hidden><span class="flag" data-flag aria-hidden="true"></span><span data-geo-text></span> <span class="geo-source" data-geo-source></span></p>
       <p class="details" data-details hidden></p>
-      <p class="endpoint">来源 <span data-source></span></p>
+      <p class="endpoint"><span data-i18n="row.source">来源</span> <span data-source></span></p>
     </div>
   </template>
 </body>

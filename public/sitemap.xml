@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://ip0.hackx64.eu.org/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://ip0.hackx64.eu.org/?lang=zh-CN"/>
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://ip0.hackx64.eu.org/?lang=zh-TW"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ip0.hackx64.eu.org/?lang=en"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://ip0.hackx64.eu.org/?lang=ja"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://ip0.hackx64.eu.org/?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ip0.hackx64.eu.org/"/>
   </url>
 </urlset>

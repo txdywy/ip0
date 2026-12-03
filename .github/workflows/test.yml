@@ -10,7 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,5 +18,7 @@ jobs:
           node-version: 22
       - run: node --test
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # WebKit covers Safari on macOS, iPhone and iPad; Firefox and Chromium cover the rest.
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
+      - run: npm run test:compat

@@ -13,6 +13,7 @@
 // "stun" requests gather WebRTC candidates from a STUN server over UDP; CSP
 // connect-src does not govern WebRTC, and `host` names the server for display.
 
+import { getLocale } from "./i18n.js";
 import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readStun, readText, readTrace, readUapis } from "./lib.js";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
@@ -27,13 +28,14 @@ function stun(host, port, family) {
   return { url: `stun:${host}:${port}`, host, stack: family, request: "stun", read: readStun(family) };
 }
 
+// Column ids; their display names are the i18n keys "group.<id>".
 export const groups = {
-  domestic: "国内",
-  overseas: "海外",
-  google: "Google",
-  aws: "AWS",
-  cloudflare: "Cloudflare",
-  webrtc: "WebRTC",
+  domestic: "group.domestic",
+  overseas: "group.overseas",
+  google: "group.google",
+  aws: "group.aws",
+  cloudflare: "group.cloudflare",
+  webrtc: "group.webrtc",
 };
 
 // Columns shown in the folded "更多检测" panel, one card per column with both families.
@@ -106,12 +108,18 @@ export const probes = {
   },
 };
 
+// ipwho.is names places in zh-CN, en, ja, de, fr, ru, es and pt-BR. Traditional Chinese and
+// Korean read English names rather than Simplified Chinese ones.
+export function ipwhoLanguage(locale = getLocale()) {
+  return { "zh-CN": "zh-CN", ja: "ja" }[locale] ?? "en";
+}
+
 // Free, keyless, CORS-enabled IP databases, tried in order.
 export const geoProviders = [
   {
     host: "ipwho.is",
     url: (ip) =>
-      `https://ipwho.is/${encodeURIComponent(ip)}?lang=zh-CN&fields=success,message,country,country_code,region,city,connection`,
+      `https://ipwho.is/${encodeURIComponent(ip)}?lang=${ipwhoLanguage()}&fields=success,message,country,country_code,region,city,connection`,
     read: readIpwho,
   },
   {

@@ -4,12 +4,13 @@ import vm from "node:vm";
 import test from "node:test";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1].split("// 首屏加载画面")[0];
+// Only the early-request part: it runs after the locale block, which sets window.ip0Legacy.
+const script = html.match(/<script>([\s\S]*?)<\/script>/)[1].split("// 首屏加载画面")[0].split("// @locale-end")[1];
 
 function start(fetch, { startTime = 1000 } = {}) {
   let now = startTime;
   const timers = new Set();
-  const window = {};
+  const window = { ip0Legacy: false };
   vm.runInNewContext(script, {
     AbortController, fetch, performance: { now: () => now }, window,
     setTimeout: (callback, delay) => {

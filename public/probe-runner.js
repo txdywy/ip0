@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 function waitForResult(promise, signal) {
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
@@ -9,7 +11,7 @@ function waitForResult(promise, signal) {
 
 class AddressFamilyMismatch extends Error {
   constructor(family) {
-    super(`连接走了 ${family}`);
+    super(t("err.family", { family }));
     this.family = family;
   }
 }
