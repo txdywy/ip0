@@ -453,7 +453,7 @@ test("shows the loading screen with real progress before styles and scripts arri
   const boot = page.locator("#boot");
   await expect(boot).toBeVisible();
   await expect(page.locator("#boot-step")).toContainText("正在加载样式");
-  await expect(page.locator("#boot-step")).toContainText("/ 6");
+  await expect(page.locator("#boot-step")).toContainText("/ 5");
   await expect(page.locator("h1")).toBeHidden();
   gate.resolve();
   await expect(boot).toHaveCount(0);
@@ -545,7 +545,7 @@ test.describe("repeat visits", () => {
     await expect.poll(() => page.evaluate(async () => {
       const cache = await caches.open("ip0-shell");
       const keys = (await cache.keys()).map((request) => new URL(request.url));
-      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 7;
+      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 6;
     })).toBe(true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -632,10 +632,97 @@ test("only the two native speed cards remain, with no provider traffic on expans
   const mlab = page.locator('[data-speed-engine="ndt7"]');
   await mlab.locator("[data-speed-start]").evaluate(button => button.click());
   await expect(mlab.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v3.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v4.js")).toBe(0);
   await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
   await expect(page.locator('[href*="openspeedtest.com"], #ookla-speed-card')).toHaveCount(0);
   await expect(page.locator(".speed-tests iframe")).toHaveCount(0);
+});
+
+test("the speed module loads only when a speed card is first opened", async ({ context, page }) => {
+  await useFixtures(context);
+  let speedRequests = 0;
+  page.on("request", (request) => { if (/\/assets\/speed\.[0-9a-f]{10}\.js$/.test(new URL(request.url()).pathname)) speedRequests++; });
+  await open(page);
+  await mainDone(page);
+  const speedAsset = () => speedRequests;
+  expect(speedAsset()).toBe(0);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await expect(card.locator("[data-speed-start]")).toBeDisabled();
+  await card.locator("summary").click();
+  await expect(card.locator("[data-speed-start]")).toBeEnabled();
+  expect(speedAsset()).toBe(1);
+  await card.locator("summary").click();
+  await page.locator('[data-speed-engine="ndt7"] summary').click();
+  expect(speedAsset()).toBe(1);
+});
+
+// A Cloudflare bundle stand-in whose summary and points the test controls.
+function fakeCloudflare(summary, points) {
+  return `export default class {
+    constructor() {}
+    play() {
+      const results = {
+        getSummary: () => (${JSON.stringify(summary)}),
+        getDownloadBandwidthPoints: () => ${JSON.stringify(points)},
+        getUnloadedLatencyPoints: () => [],
+      };
+      this.results = results;
+      window.fixtureSpeed = {
+        phase: (id, type) => this.onPhaseChange({ measurementId: id, measurement: { type } }),
+        sample: () => this.onResultsChange(),
+        finish: () => this.onFinish(results),
+      };
+      window.fixtureSpeed.phase(1, "download");
+    }
+    pause() { window.fixtureSpeedPaused = true; }
+  }`;
+}
+
+test("a fast line without latency under load still completes, and too-short requests stay off the trace", async ({ context, page }) => {
+  await useFixtures(context);
+  // Above roughly 300 Mbps no transfer lasts 250 ms, so the SDK reports no loaded latency.
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: fakeCloudflare({ download: 940e6, upload: 480e6, latency: 4, jitter: 1, downLoadedLatency: 0, upLoadedLatency: null },
+      [{ bps: 900e6, duration: 90 }, { bps: 1663e6, duration: 0.5 }, { bps: 920e6, duration: 85 }]),
+  }));
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-start]").click();
+  await page.waitForFunction(() => window.fixtureSpeed);
+  await page.evaluate(() => window.fixtureSpeed.sample());
+  // The 0.5 ms request is dropped, as the SDK's own summary drops requests under 10 ms.
+  await expect(card.locator(".speed-trace [data-sample]")).toHaveCount(2);
+  await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect(card.locator("[data-speed-status]")).toHaveText("测试完成。线路较快，传输太短，未测到负载下延迟。");
+  await expect(card.locator('[data-speed-value="download"]')).toHaveText("940");
+  await expect(card.locator('[data-speed-value="downLoadedLatency"]')).toHaveText("—");
+  await expect(card.locator("[data-speed-badge]")).not.toHaveText(/部分/);
+});
+
+test("hiding the page stops a running speed test", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: fakeCloudflare({ download: 50e6 }, [{ bps: 50e6, duration: 200 }]),
+  }));
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-start]").click();
+  await expect(card.locator("[data-speed-stop]")).toBeVisible();
+  // Wait until the engine is actually running, so stopping has to pause it.
+  await page.waitForFunction(() => window.fixtureSpeed);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(card.locator("[data-speed-status]")).toHaveText("页面切到了后台，测速已停止。回到页面后可重新开始。");
+  expect(await page.evaluate(() => window.fixtureSpeedPaused)).toBe(true);
+  await expect(card.locator("[data-speed-start]")).toBeEnabled();
 });
 
 test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents stale changes", async ({ context, page }) => {
@@ -803,9 +890,33 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(bar).toHaveAttribute("aria-valuenow", "67");
 });
 
+test("NDT7 keeps measured values when the run hits its time limit", async ({ context, page }) => {
+  await useFixtures(context);
+  // A download sample arrives, then the upload never finishes.
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v4.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: `onmessage = () => {
+      postMessage({status:"正在测试下载…"});
+      setTimeout(() => postMessage({sample:{direction:"download",mbps:42.5,elapsed:6}}), 50);
+      setTimeout(() => postMessage({status:"正在测试上传…"}), 100);
+    };`,
+  }));
+  await page.clock.install();
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="ndt7"]');
+  await card.locator("summary").click();
+  await card.getByRole("button", { name: "同意并开始测速" }).click();
+  await page.clock.runFor(500);
+  await expect(card.locator("[data-speed-value=download]")).toHaveText("42.5");
+  await page.clock.runFor(55000);
+  await expect(card.locator("[data-speed-status]")).toHaveText("已到测试时限，显示已取得的结果。");
+  await expect(card.locator("[data-speed-value=download]")).toHaveText("42.5");
+});
+
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
   const hits = await useFixtures(context);
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v3.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v4.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
       postMessage({status:"正在选择 M-Lab 节点…"});
@@ -823,7 +934,7 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   const start = card.getByRole("button", { name: "同意并开始测速" });
   await expect(start).toHaveAccessibleDescription(/M-Lab 会收集并公开本次的公网 IP 和测量结果/);
   await expect(card.getByRole("checkbox")).toHaveCount(0);
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v3.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v4.js")).toBe(0);
   await start.evaluate(button => button.click());
   await expect(card.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
   await start.click();

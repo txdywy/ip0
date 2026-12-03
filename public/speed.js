@@ -249,8 +249,15 @@ function end(run, message, state = "error") {
   if (restoreFocus && card.open) card.querySelector("[data-speed-start]").focus({ preventScroll: true });
 }
 
+// Cloudflare only measures latency under load when a transfer lasts at least 250 ms; above
+// roughly 300 Mbps even its largest payload is faster than that. Those two fields are
+// reported when available but do not decide whether the run completed.
+const optionalMetrics = new Set(["downLoadedLatency", "upLoadedLatency"]);
+
 function renderMetrics(card, metrics, final = false) {
   let count = 0;
+  let required = 0;
+  let requiredTotal = 0;
   const outputs = [...card.querySelectorAll("[data-speed-value]")];
   for (const output of outputs) {
     const key = output.dataset.speedValue;
@@ -261,16 +268,21 @@ function renderMetrics(card, metrics, final = false) {
       const next = speedNumber.format(value);
       if (output.textContent !== next) output.textContent = next;
       count++;
+      if (!optionalMetrics.has(key)) required++;
     } else if (final) output.textContent = "—";
+    if (!optionalMetrics.has(key)) requiredTotal++;
   }
-  return { count, total: outputs.length };
+  return { count, total: outputs.length, required, requiredTotal };
 }
+
+const shownValues = (card) => [...card.querySelectorAll("[data-speed-value]")].some((output) => output.textContent !== "—");
 
 function show(run, metrics, partial = false, partialMessage = "测试结束，部分指标未取得。") {
   if (active !== run) return;
-  const { count, total } = renderMetrics(run.card, metrics, true);
+  const { count, total, required, requiredTotal } = renderMetrics(run.card, metrics, true);
   if (!count) end(run, "未取得结果，请检查网络后重试。");
-  else if (partial || count !== total) end(run, partialMessage, "partial");
+  else if (partial || required !== requiredTotal) end(run, partialMessage, "partial");
+  else if (count !== total) end(run, "测试完成。线路较快，传输太短，未测到负载下延迟。", "success");
   else end(run, "测试完成", "success");
 }
 
@@ -282,7 +294,9 @@ function cloudflareMetrics(results) {
 function cloudflarePoints(results, type) {
   if (type === "latency") return results.getUnloadedLatencyPoints?.() ?? [];
   const list = type === "download" ? results.getDownloadBandwidthPoints?.() : results.getUploadBandwidthPoints?.();
-  return (list ?? []).map(({ bps }) => bps / 1e6);
+  // The summary ignores requests shorter than 10 ms (bandwidthMinRequestDuration); so does the trace,
+  // otherwise a cached or tiny response draws an absurd peak.
+  return (list ?? []).filter(({ duration }) => !(duration < 10)).map(({ bps }) => bps / 1e6);
 }
 
 async function cloudflare(run) {
@@ -354,8 +368,13 @@ async function cloudflare(run) {
 }
 
 function ndt7(run) {
-  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v3.js", import.meta.url));
-  const timer = setTimeout(() => end(run, "测试超时，请重试。"), 42000);
+  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v4.js", import.meta.url));
+  // Each direction may take 10 s to connect plus ndt7's 12 s watchdog, after locating a server.
+  // At the limit keep whatever was already measured instead of wiping it.
+  const timer = setTimeout(() => {
+    if (shownValues(run.card)) end(run, "已到测试时限，显示已取得的结果。", "partial");
+    else end(run, "测试超时，请重试。");
+  }, 55000);
   run.stop = () => { clearTimeout(timer); worker.terminate(); };
   worker.onmessage = ({ data }) => {
     if (active !== run) return;
@@ -410,4 +429,9 @@ for (const card of cards) {
   });
 }
 window.addEventListener("pagehide", () => { if (active) end(active, "已停止", "stopped"); });
+// Phones suspend a hidden page, which would stretch the measured transfer times and report a
+// falsely slow line as complete; stop instead and let the person start again.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && active) end(active, "页面切到了后台，测速已停止。回到页面后可重新开始。", "stopped");
+});
 updateButtons();
