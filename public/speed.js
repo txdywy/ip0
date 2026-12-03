@@ -1,31 +1,33 @@
-// Only imported measurement engines and embedded providers may contact their servers,
-// and only after the corresponding button is pressed.
-const ooklaTemplate = document.querySelector("#ookla-speed-card");
-const ooklaUrl = ooklaTemplate?.dataset.speedUrl;
-if (ooklaUrl) {
-  try {
-    const url = new URL(ooklaUrl);
-    if (url.protocol === "https:" && /^[a-z0-9-]+\.speedtestcustom\.com$/.test(url.hostname) &&
-        url.hostname !== "account.speedtestcustom.com" && !url.port && !url.username && !url.password) {
-      const card = ooklaTemplate.content.firstElementChild.cloneNode(true);
-      card.dataset.speedUrl = url.href;
-      ooklaTemplate.before(card);
-    }
-  } catch { /* A deployment without a valid Ookla URL keeps the card hidden. */ }
-}
-
+// The engines are loaded lazily, only after a visitor starts a test.
 const cards = [...document.querySelectorAll("[data-speed-engine]")];
 let active;
 
 const speedNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
-const phases = ["latency", "download", "upload"];
-const phaseLabels = {
-  latency: "正在测量空载延迟…",
-  download: "正在测量下载和下载中的延迟…",
-  upload: "正在测量上传和上传中的延迟…",
+const enginePhases = {
+  cloudflare: ["latency", "download", "upload"],
+  ndt7: ["connect", "download", "upload"],
 };
+const phaseLabels = {
+  latency: "正在测空载延迟",
+  connect: "正在选择 M-Lab 节点",
+  download: "正在测下载",
+  upload: "正在测上传",
+};
+const ndtPhases = new Map([
+  ["正在选择 M-Lab 节点…", "connect"],
+  ["正在测试下载…", "download"],
+  ["正在测试上传…", "upload"],
+]);
+const waitCopy = {
+  preparing: "测速还在准备。你可以继续等，也可以随时停止。",
+  connect: "选点可能需要一点时间。你可以继续等，也可以停止。",
+  latency: "延迟还在采样。你可以继续等，也可以停止。",
+  download: "下载阶段仍在采样，进度会在下一批样本开始时更新。",
+  upload: "上传阶段仍在采样，结束后会显示本次结果。",
+};
+const waitDelayMs = 6500;
 const badges = {
-  running: ["测速中", "loading"],
+  running: ["测速中", "speed-running"],
   success: ["已完成", "success"],
   partial: ["部分完成", "partial"],
   error: ["未完成", "error"],
@@ -44,13 +46,14 @@ function setProgress(card, value, label) {
   const bar = card.querySelector("[data-speed-progress]");
   if (!bar) return;
   if (value !== undefined) {
-    bar.style.setProperty("--speed-progress", value + "%");
+    bar.style.setProperty("--speed-scale", value / 100);
     bar.setAttribute("aria-valuenow", value);
   }
   if (label) bar.setAttribute("aria-valuetext", label);
 }
 
 function setPhase(card, step, done = false) {
+  const phases = enginePhases[card.dataset.speedEngine];
   const index = phases.indexOf(step);
   for (const item of card.querySelectorAll("[data-speed-step]")) {
     const phase = phases.indexOf(item.dataset.speedStep);
@@ -63,6 +66,32 @@ function setPhase(card, step, done = false) {
 function setStatus(card, message) {
   const status = card.querySelector("[data-speed-status]");
   if (status.textContent !== message) status.textContent = message;
+}
+
+function setWait(run, message = "") {
+  const wait = run.card.querySelector("[data-speed-wait]");
+  if (wait.textContent !== message) wait.textContent = message;
+}
+
+function setRunPhase(run, phase, within = 0) {
+  if (active !== run) return;
+  const { card } = run;
+  const phases = enginePhases[card.dataset.speedEngine];
+  const index = phases.indexOf(phase);
+  if (index >= 0) {
+    const pct = Math.round(100 * (index + within) / phases.length);
+    const label = phaseLabels[phase];
+    setProgress(card, pct, `第 ${index + 1} 阶段，共 ${phases.length} 阶段：${label}`);
+  }
+  if (run.phase === phase) return;
+  run.phase = phase;
+  setPhase(card, phase);
+  setStatus(card, index >= 0 ? phaseLabels[phase] + "…" : "正在准备测速…");
+  clearTimeout(run.waitTimer);
+  setWait(run);
+  run.waitTimer = setTimeout(() => {
+    if (active === run && run.phase === phase) setWait(run, waitCopy[phase]);
+  }, waitDelayMs);
 }
 
 function updateButtons() {
@@ -79,6 +108,8 @@ function end(run, message, state = "error") {
   const { card } = run;
   const restoreFocus = document.activeElement === card.querySelector("[data-speed-stop]");
   active = null;
+  clearTimeout(run.waitTimer);
+  setWait(run);
   run.stop();
   setSpeedState(card, state);
   setProgress(card, state === "success" ? 100 : undefined, message);
@@ -98,7 +129,9 @@ function renderMetrics(card, metrics) {
   for (const output of outputs) {
     const key = output.dataset.speedValue;
     const value = metrics[key];
-    if (Number.isFinite(value) && value >= 0) {
+    // Some SDK getters report zero before they have a usable sample.
+    // Keep the placeholder instead of suggesting the line has no throughput.
+    if (Number.isFinite(value) && (value > 0 || (value === 0 && key === "jitter"))) {
       const next = speedNumber.format(value);
       if (output.textContent !== next) output.textContent = next;
       count++;
@@ -137,19 +170,22 @@ async function cloudflare(run) {
     logMeasurementApiUrl: null,
   });
   let frame;
+  let lastPaint = -Infinity;
   run.stop = () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     engine.pause();
   };
   engine.onPhaseChange = ({ measurementId, measurement }) => {
-    if (active !== run || !phaseLabels[measurement.type]) return;
-    const label = phaseLabels[measurement.type];
-    setPhase(run.card, measurement.type);
-    setStatus(run.card, label);
-    setProgress(run.card, Math.round(100 * measurementId / measurements.length), label);
+    const type = measurement.type;
+    const groupSize = measurements.filter((m) => m.type === type).length;
+    if (!groupSize) return;
+    const first = measurements.findIndex((m) => m.type === type);
+    setRunPhase(run, type, Math.min(1, Math.max(0, (measurementId - first) / groupSize)));
   };
   engine.onResultsChange = () => {
-    if (active !== run || frame !== undefined) return;
+    const now = performance.now();
+    if (active !== run || frame !== undefined || now - lastPaint < 375) return;
+    lastPaint = now;
     frame = requestAnimationFrame(() => {
       frame = undefined;
       if (active === run) renderMetrics(run.card, cloudflareMetrics(engine.results));
@@ -162,7 +198,6 @@ async function cloudflare(run) {
       error ? "测试提前结束，显示已完成的样本。" : undefined;
     show(run, cloudflareMetrics(results), !!error, note);
   };
-  setStatus(run.card, "正在测试到 Cloudflare 的连接…");
   engine.play();
 }
 
@@ -175,26 +210,10 @@ function ndt7(run) {
     if (data.done) {
       run.card.querySelector("[data-speed-upload-note]").hidden = data.uploadSource !== "client";
       show(run, data.metrics, data.partial);
-    } else setStatus(run.card, data.status);
+    } else if (ndtPhases.has(data.status)) setRunPhase(run, ndtPhases.get(data.status));
   };
   worker.onerror = () => end(run, "M-Lab 测速未能开始，请重试。");
   worker.postMessage(null);
-}
-
-function widget(run) {
-  const url = new URL(run.card.dataset.speedUrl);
-  if (url.protocol !== "https:" || url.origin === location.origin || url.username || url.password) {
-    throw new Error("Invalid speed-test frame origin");
-  }
-  const frame = document.createElement("iframe");
-  frame.className = "speed-frame";
-  frame.title = run.card.querySelector("summary strong").textContent;
-  frame.referrerPolicy = "no-referrer";
-  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-  frame.src = url.href;
-  run.stop = () => frame.remove();
-  run.card.querySelector("[data-speed-frame]").append(frame);
-  setStatus(run.card, "请在测速框内点开始。页面空白时，可使用官方入口。");
 }
 
 async function start(card) {
@@ -213,13 +232,11 @@ async function start(card) {
   updateButtons();
   for (const output of card.querySelectorAll("[data-speed-value]")) output.textContent = "—";
   setSpeedState(card, "running");
-  setPhase(card, null);
   setProgress(card, 0, "正在准备测速");
-  setStatus(card, "正在准备测速…");
+  setRunPhase(run, "preparing");
   try {
     if (card.dataset.speedEngine === "cloudflare") await cloudflare(run);
-    else if (card.dataset.speedEngine === "ndt7") ndt7(run);
-    else widget(run);
+    else ndt7(run);
   } catch {
     end(run, "测速无法启动。请检查连接或更换浏览器后重试。");
   }
@@ -230,7 +247,6 @@ for (const card of cards) {
   const stop = card.querySelector("[data-speed-stop]");
   stop.addEventListener("click", () => {
     if (active?.card === card) end(active, "已停止", "stopped");
-    if (!card.querySelector("[data-speed-start]").disabled) card.querySelector("[data-speed-start]").focus();
   });
   card.addEventListener("toggle", () => {
     if (!card.open && active?.card === card) end(active, "已关闭并停止", "stopped");
