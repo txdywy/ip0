@@ -97,6 +97,8 @@ function setSampleTone(element, sampleNumber) {
   // Each 105° step makes adjacent samples distinct, even at identical speeds.
   // Seven and 24 are coprime, so all tones are used before the cycle repeats.
   element.dataset.tone = tone;
+  // Close hues alternate in lightness so they also separate at a glance.
+  element.toggleAttribute("data-bright-sample", tone % 2 === 1);
   element.style.setProperty("--sample-hue", (195 + tone * 105) % 360);
 }
 
@@ -165,6 +167,7 @@ function paintTrace(run) {
     bar.toggleAttribute("data-latest", i === activeLength - 1);
     if (sample === undefined) {
       bar.removeAttribute("data-tone");
+      bar.removeAttribute("data-bright-sample");
       bar.style.removeProperty("--sample-hue");
       bar.style.removeProperty("--speed-sample");
       continue;

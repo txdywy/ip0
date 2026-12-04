@@ -259,10 +259,18 @@ h3 { font-size: 1rem; }
   --sample-tint: hsl(var(--sample-hue), 69%, 36%);
   --sample-base: hsl(var(--sample-hue), 54%, 66%);
 }
+.speed-trace [data-bright-sample] {
+  --sample-tint: hsl(var(--sample-hue), 66%, 47%);
+  --sample-base: hsl(var(--sample-hue), 53%, 74%);
+}
 @media (prefers-color-scheme: dark) {
   .speed-trace [data-tone] {
     --sample-tint: hsl(var(--sample-hue), 78%, 72%);
     --sample-base: hsl(var(--sample-hue), 47%, 40%);
+  }
+  .speed-trace [data-bright-sample] {
+    --sample-tint: hsl(var(--sample-hue), 72%, 60%);
+    --sample-base: hsl(var(--sample-hue), 48%, 31%);
   }
 }
 .speed-trace b[data-sample] { background: linear-gradient(0deg, var(--sample-base), var(--sample-tint)); opacity: .88; transform: scaleY(var(--speed-sample)); }
