@@ -27,7 +27,7 @@ const waitCopy = {
 };
 const waitDelayMs = 6500;
 const traceLength = 14;
-const traceToneCount = 4;
+const traceToneCount = 24;
 const reduceSampleMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const ndtNominalSeconds = 10;
 const signalLabels = {
@@ -92,6 +92,13 @@ function setSignal(card, mode) {
   if (label.textContent !== signalLabels[mode]) label.textContent = signalLabels[mode];
 }
 
+function setSampleTone(element, sampleNumber) {
+  const tone = sampleNumber % traceToneCount;
+  // Each 105° step makes adjacent samples distinct, even at identical speeds.
+  // Seven and 24 are coprime, so all tones are used before the cycle repeats.
+  element.dataset.tone = tone;
+  element.style.setProperty("--sample-hue", (195 + tone * 105) % 360);
+}
 
 function placeSampleBubble(bubble, index, height) {
   const center = (index + 0.5) / traceLength;
@@ -123,7 +130,7 @@ function paintSampleBubble(trace, run, ceiling) {
   const sampleNumber = run.sampleCount - 1;
   const bubble = document.createElement("span");
   bubble.className = "speed-sample-burst";
-  bubble.dataset.tone = sampleNumber % traceToneCount;
+  setSampleTone(bubble, sampleNumber);
   bubble.dataset.sampleNumber = sampleNumber;
   placeSampleBubble(bubble, index, height(sample));
   const value = document.createElement("span");
@@ -158,11 +165,12 @@ function paintTrace(run) {
     bar.toggleAttribute("data-latest", i === activeLength - 1);
     if (sample === undefined) {
       bar.removeAttribute("data-tone");
+      bar.style.removeProperty("--sample-hue");
       bar.style.removeProperty("--speed-sample");
       continue;
     }
     // Keep a sample's tone stable when the bounded history scrolls.
-    bar.dataset.tone = (run.sampleCount - activeLength + i) % traceToneCount;
+    setSampleTone(bar, run.sampleCount - activeLength + i);
     const height = 0.13 + 0.82 * Math.sqrt(sample / ceiling);
     bar.style.setProperty("--speed-sample", height.toFixed(3));
   }
