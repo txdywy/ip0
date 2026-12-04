@@ -191,6 +191,48 @@ test("retains the first sample when the exit changes and runs GA after sampling"
   await expect.poll(() => hits(analyticsPath)).toBe(1);
 });
 
+test("a slow diagnostic does not suppress the homepage Analytics pageview", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  const followUp = Promise.withResolvers();
+  const hits = await useFixtures(context, async ({ hostname }, count) => {
+    if (hostname === "api.ipify.org" && count === 2) {
+      followUp.resolve();
+      await release.promise;
+    }
+  });
+  await page.clock.install();
+  await page.goto(origin, { referer: "https://example.org/private?q=sensitive#draft" });
+  await followUp.promise;
+  try {
+    expect(hits(analyticsPath)).toBe(0);
+    await page.clock.fastForward(2300);
+    await expect.poll(() => hits(analyticsPath)).toBe(1);
+    const config = await page.evaluate(() => {
+      const entry = window.dataLayer.find(item => item[0] === "config");
+      return Array.from(entry);
+    });
+    expect(config[2]).toMatchObject({
+      page_location: origin + "/",
+      page_referrer: "https://example.org",
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+    });
+  } finally {
+    release.resolve();
+  }
+  await expect(page.locator("#overseas [data-latency]")).not.toHaveAttribute("title", /正在复测/);
+  expect(hits(analyticsPath)).toBe(1);
+});
+
+test("noncanonical homepage parameters stay outside Google Analytics", async ({ context, page }) => {
+  const hits = await useFixtures(context);
+  await page.clock.install();
+  await page.goto(origin + "/?local-diagnostics=private#sample");
+  await mainDone(page);
+  await page.clock.fastForward(2300);
+  expect(hits(analyticsPath)).toBe(0);
+});
+
 test("completes and retries the main checks while a folded panel is still running", async ({ context, page }) => {
   let secondRound = false;
   const release = Promise.withResolvers();
@@ -726,7 +768,7 @@ test("hiding the page stops a running speed test", async ({ context, page }) => 
   await expect(card.locator("[data-speed-start]")).toBeEnabled();
 });
 
-test("equal-speed samples keep distinct colors across the full palette", async ({ context, page }) => {
+for (const colorScheme of ["light", "dark"]) test(`equal-speed samples keep a soft, distinct palette in ${colorScheme} at 320px`, async ({ context, page }) => {
   await useFixtures(context);
   await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
     contentType: "text/javascript",
@@ -745,7 +787,7 @@ test("equal-speed samples keep distinct colors across the full palette", async (
   }));
   await page.clock.install();
   await page.setViewportSize({ width: 320, height: 670 });
-  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme });
   await open(page);
   const card = page.locator('[data-speed-engine="cloudflare"]');
   await card.locator("summary").click();
@@ -753,6 +795,10 @@ test("equal-speed samples keep distinct colors across the full palette", async (
   await page.waitForFunction(() => window.pushEqualSamples);
   const bars = card.locator("[data-speed-trace] b[data-sample]");
   const colors = () => bars.evaluateAll(elements => elements.map(e => getComputedStyle(e).backgroundImage));
+  const tones = () => bars.evaluateAll(elements => elements.map(e => [
+    parseFloat(e.style.getPropertyValue("--sample-hue")),
+    parseFloat(e.style.getPropertyValue("--sample-light")),
+  ]));
   const push = async (count) => {
     await page.clock.fastForward(350);
     await page.evaluate(n => window.pushEqualSamples(n), count);
@@ -763,6 +809,7 @@ test("equal-speed samples keep distinct colors across the full palette", async (
   await expect(bars).toHaveCount(14);
   const first = await colors();
   const all = [...first];
+  const allTones = await tones();
   for (let count = 15; count <= 25; count++) {
     await push(1);
     const next = await colors();
@@ -771,21 +818,38 @@ test("equal-speed samples keep distinct colors across the full palette", async (
     expect(await bars.last().evaluate(e => e.style.getPropertyValue("--speed-sample")))
       .toBe(await bars.first().evaluate(e => e.style.getPropertyValue("--speed-sample")));
     all.push(next.at(-1));
+    allTones.push((await tones()).at(-1));
   }
   expect(new Set(all.slice(0, 24)).size).toBe(24);
   expect(all[24]).toBe(all[0]);
   expect(all).not.toContain("none");
 
-  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
-  const dark = await colors();
-  expect(new Set(dark).size).toBe(14);
-  expect(dark.at(-1)).not.toBe(first[0]);
+  for (const [index, [hue, light]] of allTones.entries()) {
+    expect(hue).toBeGreaterThanOrEqual(176);
+    expect(hue).toBeLessThanOrEqual(246);
+    if (index === 0) continue;
+    expect(Math.abs(hue - allTones[index - 1][0])).toBeLessThanOrEqual(9.2);
+    expect(Math.abs(light - allTones[index - 1][1])).toBeLessThanOrEqual(1.7);
+  }
+  await expect(bars.last()).toHaveAttribute("data-latest", "");
+  await expect(bars.last()).toHaveCSS("opacity", "1");
+  await expect(bars.first()).toHaveCSS("opacity", "0.8");
   const bubble = card.locator(".speed-sample-bubble");
   await expect(bubble).toHaveText("35.6 Mbps");
-  const hues = await card.locator("[data-speed-trace]").evaluate(e =>
-    ["b[data-latest]", ".speed-sample-burst"].map(selector =>
-      e.querySelector(selector).style.getPropertyValue("--sample-hue")));
-  expect(hues[1]).toBe(hues[0]);
+  const styles = await card.locator("[data-speed-trace]").evaluate(e => {
+    const latest = e.querySelector("b[data-latest]");
+    const burst = e.querySelector(".speed-sample-burst");
+    const tint = getComputedStyle(latest).getPropertyValue("--sample-tint");
+    return {
+      tint: tint.trim(),
+      bubbleTint: getComputedStyle(burst).getPropertyValue("--sample-tint").trim(),
+      latestTone: latest.dataset.tone,
+      bubbleTone: burst.dataset.tone,
+    };
+  });
+  expect(styles.tint).toBeTruthy();
+  expect(styles.bubbleTint).toBe(styles.tint);
+  expect(styles.bubbleTone).toBe(styles.latestTone);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
