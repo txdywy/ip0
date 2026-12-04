@@ -37,7 +37,8 @@ const sourceHeaders = (await readFile(new URL("_headers", publicDir), "utf8")).t
 test.use({
   channel: process.env.IP0_BROWSER_CHANNEL,
   serviceWorkers: "block",
-  launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND"] },
+  launchOptions: ({ browserName }, use) => use(browserName === "chromium"
+    ? { args: ["--host-resolver-rules=MAP * ~NOTFOUND"] } : {}),
 });
 
 const replies = {
@@ -632,7 +633,7 @@ test("only the two native speed cards remain, with no provider traffic on expans
   const mlab = page.locator('[data-speed-engine="ndt7"]');
   await mlab.locator("[data-speed-start]").evaluate(button => button.click());
   await expect(mlab.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v4.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v5.js")).toBe(0);
   await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
   await expect(page.locator('[href*="openspeedtest.com"], #ookla-speed-card')).toHaveCount(0);
   await expect(page.locator(".speed-tests iframe")).toHaveCount(0);
@@ -890,15 +891,38 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await expect(bar).toHaveAttribute("aria-valuenow", "67");
 });
 
+test("shows a recovery action when the lazy speed module fails", async ({ context, page }) => {
+  await useFixtures(context);
+  let requests = 0;
+  await context.route("**/assets/speed.*.js", route => {
+    requests++;
+    return requests === 1 ? route.fulfill({ status: 503, body: "load failed" }) : route.fallback();
+  });
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await expect(card.locator("[data-speed-status]")).toContainText("测速组件未能加载");
+  await expect(card.locator("[data-speed-start]")).toBeDisabled();
+  await Promise.all([
+    page.waitForEvent("domcontentloaded"),
+    card.getByRole("button", { name: "重新加载页面" }).click(),
+  ]);
+  if (!await card.evaluate(element => element.open)) await card.locator("summary").click();
+  await expect(card.locator("[data-speed-start]")).toBeEnabled();
+  await expect(card.locator("[data-speed-reload]")).toBeHidden();
+});
+
 test("NDT7 keeps measured values when the run hits its time limit", async ({ context, page }) => {
   await useFixtures(context);
   // A download sample arrives, then the upload never finishes.
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v4.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v5.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
       postMessage({status:"正在测试下载…"});
       setTimeout(() => postMessage({sample:{direction:"download",mbps:42.5,elapsed:6}}), 50);
       setTimeout(() => postMessage({status:"正在测试上传…"}), 100);
+      setTimeout(() => postMessage({sample:{direction:"upload",mbps:16.5,elapsed:1}}), 200);
     };`,
   }));
   await page.clock.install();
@@ -909,14 +933,19 @@ test("NDT7 keeps measured values when the run hits its time limit", async ({ con
   await card.getByRole("button", { name: "同意并开始测速" }).click();
   await page.clock.runFor(500);
   await expect(card.locator("[data-speed-value=download]")).toHaveText("42.5");
+  // Dedicated Worker timers are not controlled by the page's mocked clock.
+  // Wait for the sample before advancing the page timeout.
+  await expect(card.locator("[data-speed-value=upload]")).toHaveText("16.5");
   await page.clock.runFor(55000);
   await expect(card.locator("[data-speed-status]")).toHaveText("已到测试时限，显示已取得的结果。");
   await expect(card.locator("[data-speed-value=download]")).toHaveText("42.5");
+  await expect(card.locator("[data-speed-value=upload]")).toHaveText("16.5");
+  await expect(card.locator("[data-speed-upload-note]")).toBeVisible();
 });
 
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
   const hits = await useFixtures(context);
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v4.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v5.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
       postMessage({status:"正在选择 M-Lab 节点…"});
@@ -934,7 +963,7 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   const start = card.getByRole("button", { name: "同意并开始测速" });
   await expect(start).toHaveAccessibleDescription(/M-Lab 会收集并公开本次的公网 IP 和测量结果/);
   await expect(card.getByRole("checkbox")).toHaveCount(0);
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v4.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v5.js")).toBe(0);
   await start.evaluate(button => button.click());
   await expect(card.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
   await start.click();

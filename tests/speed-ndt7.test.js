@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v4.js", import.meta.url), "utf8");
+const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v5.js", import.meta.url), "utf8");
 async function runNdt(drive, stream = false) {
   const messages = [];
   const self = { postMessage: (m) => messages.push(JSON.parse(JSON.stringify(m))) };
@@ -68,4 +68,15 @@ test("NDT7 keeps the last live reading when a direction drops before completing"
     return 0;
   });
   assert.deepEqual(result, { done: true, metrics: { download: 87, upload: 21 }, uploadSource: "client", partial: true });
+});
+
+test("interrupted NDT7 upload preserves the last server-confirmed sample over the estimate", async () => {
+  const messages = await runNdt((callbacks) => {
+    callbacks.uploadStart();
+    callbacks.uploadMeasurement({ Source: "client", Data: { MeanClientMbps: 12, ElapsedTime: 3 } });
+    callbacks.uploadMeasurement({ Source: "server", Data: good });
+    return 16;
+  }, true);
+  assert.deepEqual(messages.at(-2), { uploadServerMbps: 20 });
+  assert.deepEqual(messages.at(-1), { done: true, metrics: { upload: 20 }, uploadSource: "server", partial: true });
 });

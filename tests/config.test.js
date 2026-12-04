@@ -171,7 +171,9 @@ test("the speed integration grants only provider-scoped network permissions", ()
   assert.deepEqual(directive("worker-src"), ["'self'"]);
   assert.ok(!csp.includes("https://speed.cloudflare.com/__results"));
   assert.ok(!csp.includes("measurement-lab.org") && !csp.includes("locate.measurementlab.net"));
-  assert.match(policyFor("/vendor/ndt7-0.1.5/ip0-worker-v4.js"), /connect-src https:\/\/locate\.measurementlab\.net\/v2\/nearest\/ndt\/ndt7;/);
+  for (const version of ["v4", "v5"]) {
+    assert.match(policyFor(`/vendor/ndt7-0.1.5/ip0-worker-${version}.js`), /connect-src https:\/\/locate\.measurementlab\.net\/v2\/nearest\/ndt\/ndt7;/);
+  }
   for (const kind of ["download", "upload"]) {
     assert.match(policyFor(`/vendor/ndt7-0.1.5/ndt7-${kind}-worker.js`), /connect-src wss:\/\/\*\.measurement-lab\.org$/);
   }
