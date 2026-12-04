@@ -20,3 +20,15 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - run: npm run test:browser -- --browser webkit -g "validates both samples returned through the Cloudflare sandbox|shows a recovery action when the lazy speed module fails|only the two native speed cards remain"

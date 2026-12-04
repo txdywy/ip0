@@ -963,11 +963,20 @@ enableWebrtc.addEventListener("click", () => {
 }, { once: true });
 // The speed test module loads the first time someone opens a speed card, so the many
 // visitors who never run one do not download or execute it. Its start buttons stay
-// disabled in the HTML until it has loaded; a failed load is retried on the next open.
+// disabled in the HTML until it has loaded. A fresh document resets the
+// browser's module map after a failed import, unlike reopening a card.
 let speedModule = null;
-for (const card of document.querySelectorAll("[data-speed-engine]")) {
+const speedCards = [...document.querySelectorAll("[data-speed-engine]")];
+for (const card of speedCards) {
+  card.querySelector("[data-speed-reload]").addEventListener("click", () => location.reload());
   card.addEventListener("toggle", () => {
-    if (card.open) speedModule ??= import("./speed.js").catch(() => { speedModule = null; });
+    if (!card.open) return;
+    speedModule ??= import("./speed.js").catch(() => {
+      for (const speedCard of speedCards) {
+        speedCard.querySelector("[data-speed-status]").textContent = "测速组件未能加载，请重新加载页面后再试。";
+        speedCard.querySelector("[data-speed-reload]").hidden = false;
+      }
+    });
   });
 }
 refresh.addEventListener("click", runChecks);

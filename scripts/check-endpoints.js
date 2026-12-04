@@ -24,6 +24,9 @@ export function runnerHasIPv6(interfaces = networkInterfaces()) {
     family === "IPv6" && !internal && /^(?:[23][\da-f]{3}|f[cd][\da-f]{2}):/i.test(address));
 }
 
+// Only mismatches observable in a successful reply are definitive for regional services.
+class EndpointContractError extends Error {}
+
 async function fetchFor(provider, request) {
   const url = new URL(provider.url);
   if (provider.request === "jsonp") url.searchParams.set("callback", "receiveProbe");
@@ -36,21 +39,26 @@ async function fetchFor(provider, request) {
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   if (provider.request !== "jsonp") {
     const allowed = response.headers.get("access-control-allow-origin");
-    if (allowed !== "*" && allowed !== requestOrigin) throw new Error(`缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`);
+    if (allowed !== "*" && allowed !== requestOrigin) throw new EndpointContractError(`缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`);
   }
   if (provider.request === "bytes") return new Uint8Array(await response.arrayBuffer());
   if (["text", "frame"].includes(provider.request)) return response.text();
   if (provider.request === "jsonp") {
     const body = await response.text();
     const wrapped = body.match(/^\s*(?:\/\*\*\/\s*)?receiveProbe\s*\(([\s\S]*)\)\s*;?\s*$/);
-    if (!wrapped) throw new Error("JSONP 未返回预期回调");
+    if (!wrapped) throw new EndpointContractError("JSONP 未返回预期回调");
     try {
       return JSON.parse(wrapped[1]);
     } catch {
-      throw new Error("JSONP 回调参数不是有效 JSON");
+      throw new EndpointContractError("JSONP 回调参数不是有效 JSON");
     }
   }
-  return response.json();
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new EndpointContractError("回显不是有效 JSON");
+    throw error;
+  }
 }
 
 export function makeStunRequest(transaction = randomBytes(12)) {
@@ -168,10 +176,16 @@ export async function runHealthChecks({
         if (!place.some(Boolean)) throw new Error("没有返回地区信息");
         return { ...details, state: "ok", note: place.filter(Boolean).join(" ") };
       }
-      const { ip } = provider.read(data);
-      const address = getAddress(ip);
-      if (!address) throw new Error(`回显中没有有效 IP：${String(ip).slice(0, 60)}`);
-      if (family !== "dual" && family !== address.family) throw new Error(`预期 ${family}，实际回显 ${address.family}`);
+      let address;
+      let ip;
+      try {
+        ({ ip } = provider.read(data));
+        address = getAddress(ip);
+      } catch (error) {
+        throw new EndpointContractError(`无法解析回显：${error.message}`);
+      }
+      if (!address) throw new EndpointContractError(`回显中没有有效 IP：${String(ip).slice(0, 60)}`);
+      if (family !== "dual" && family !== address.family) throw new EndpointContractError(`预期 ${family}，实际回显 ${address.family}`);
       return { ...details, state: "ok", note: family === "dual" ? `本次实际使用 ${address.family}（未强制另一地址族）` : address.ip };
     } catch (error) {
       if (!isStun && family === "IPv6") {
@@ -181,8 +195,9 @@ export async function runHealthChecks({
         }
       }
       const reason = error.name === "TimeoutError" ? "请求超时" : error.message;
-      // The runner sits outside mainland China, so a China-only endpoint failing here proves nothing.
-      if (provider.region === "cn") return { ...details, state: "unverified", note: `仅对中国大陆访客开放，境外运行器无法验证（${reason}）` };
+      if (provider.region === "cn" && !(error instanceof EndpointContractError)) {
+        return { ...details, state: "unverified", note: `境外运行器未能验证中国大陆端点（可能受区域限制：${reason}）` };
+      }
       return { ...details, state: "fail", note: reason };
     }
   }));

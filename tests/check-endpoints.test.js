@@ -166,6 +166,22 @@ test("a China-only endpoint failing abroad is unverified, not a failure", async 
     request: async (url) => new Response("Bad Gateway", { status: 502, headers: { "access-control-allow-origin": "*" } }),
   });
   assert.deepEqual(results.map(({ state }) => state), ["unverified", "fail"]);
-  assert.match(results[0].note, /仅对中国大陆访客开放.*HTTP 502/);
+  assert.match(results[0].note, /可能受区域限制.*HTTP 502/);
   assert.equal(formatReport(results).failed, 1);
+});
+
+test("a regional endpoint returning a successful but malformed echo is a contract failure", async () => {
+  const results = await runHealthChecks({
+    ipv6: false,
+    geo: [],
+    probeGroups: { domestic: { IPv4: ["bad-json", "bad-ip", "wrong-family"].map(name =>
+      ({ ...probe(`https://example.test/${name}`, "IPv4"), region: "cn" })) } },
+    request: async url => new Response(url.endsWith("bad-json") ? "{" : JSON.stringify({
+      ip: url.endsWith("bad-ip") ? "invalid" : "2001:db8::1",
+    }), { headers: { "access-control-allow-origin": "*" } }),
+  });
+  assert.deepEqual(results.map(({ state }) => state), ["fail", "fail", "fail"]);
+  assert.match(results[0].note, /不是有效 JSON/);
+  assert.match(results[1].note, /没有有效 IP/);
+  assert.match(results[2].note, /预期 IPv4，实际回显 IPv6/);
 });

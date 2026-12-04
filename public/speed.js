@@ -368,10 +368,18 @@ async function cloudflare(run) {
 }
 
 function ndt7(run) {
-  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v4.js", import.meta.url));
+  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v5.js", import.meta.url));
+  const uploadNote = run.card.querySelector("[data-speed-upload-note]");
+  let uploadServerMbps;
+  const preserveServerUpload = () => {
+    if (uploadServerMbps === undefined) return;
+    renderMetrics(run.card, { upload: uploadServerMbps });
+    uploadNote.hidden = true;
+  };
   // Each direction may take 10 s to connect plus ndt7's 12 s watchdog, after locating a server.
   // At the limit keep whatever was already measured instead of wiping it.
   const timer = setTimeout(() => {
+    preserveServerUpload();
     if (shownValues(run.card)) end(run, "已到测试时限，显示已取得的结果。", "partial");
     else end(run, "测试超时，请重试。");
   }, 55000);
@@ -379,8 +387,10 @@ function ndt7(run) {
   worker.onmessage = ({ data }) => {
     if (active !== run) return;
     if (data.done) {
-      run.card.querySelector("[data-speed-upload-note]").hidden = data.uploadSource !== "client";
+      uploadNote.hidden = data.uploadSource !== "client";
       show(run, data.metrics, data.partial);
+    } else if (Number.isFinite(data.uploadServerMbps) && data.uploadServerMbps > 0) {
+      uploadServerMbps = data.uploadServerMbps;
     } else if (ndtPhases.has(data.status)) setRunPhase(run, ndtPhases.get(data.status));
     else if (data.sample?.direction === run.phase) {
       const { direction, mbps, elapsed } = data.sample;
@@ -389,10 +399,15 @@ function ndt7(run) {
       // Cap the phase until the worker actually completes or advances.
       setRunPhase(run, direction, Math.min(.94, elapsed / ndtNominalSeconds));
       appendSamples(run, [mbps]);
+      if (direction === "upload") uploadNote.hidden = false;
       renderMetrics(run.card, { [direction]: mbps });
     }
   };
-  worker.onerror = () => end(run, "M-Lab 测速未能开始，请重试。");
+  worker.onerror = () => {
+    preserveServerUpload();
+    if (shownValues(run.card)) end(run, "测试提前结束，显示已取得的结果。", "partial");
+    else end(run, "M-Lab 测速未能开始，请重试。");
+  };
   worker.postMessage(null);
 }
 
