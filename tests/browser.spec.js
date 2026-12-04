@@ -933,6 +933,9 @@ test("NDT7 keeps measured values when the run hits its time limit", async ({ con
   await card.getByRole("button", { name: "同意并开始测速" }).click();
   await page.clock.runFor(500);
   await expect(card.locator("[data-speed-value=download]")).toHaveText("42.5");
+  // Dedicated Worker timers are not controlled by the page's mocked clock.
+  // Wait for the sample before advancing the page timeout.
+  await expect(card.locator("[data-speed-value=upload]")).toHaveText("16.5");
   await page.clock.runFor(55000);
   await expect(card.locator("[data-speed-status]")).toHaveText("已到测试时限，显示已取得的结果。");
   await expect(card.locator("[data-speed-value=download]")).toHaveText("42.5");
