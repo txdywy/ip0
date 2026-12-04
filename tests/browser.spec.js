@@ -726,6 +726,69 @@ test("hiding the page stops a running speed test", async ({ context, page }) => 
   await expect(card.locator("[data-speed-start]")).toBeEnabled();
 });
 
+test("equal-speed samples keep distinct colors across the full palette", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: `export default class {
+      play() {
+        const points = [];
+        this.results = { getSummary: () => ({ download: 35600000 }), getDownloadBandwidthPoints: () => points };
+        this.onPhaseChange({ measurementId: 1, measurement: { type: "download" } });
+        window.pushEqualSamples = (count) => {
+          points.push(...Array.from({ length: count }, () => ({ bps: 35600000 })));
+          this.onResultsChange();
+        };
+      }
+      pause() {}
+    }`,
+  }));
+  await page.clock.install();
+  await page.setViewportSize({ width: 320, height: 670 });
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+  await open(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-start]").click();
+  await page.waitForFunction(() => window.pushEqualSamples);
+  const bars = card.locator("[data-speed-trace] b[data-sample]");
+  const colors = () => bars.evaluateAll(elements => elements.map(e => getComputedStyle(e).backgroundImage));
+  const push = async (count) => {
+    await page.clock.fastForward(350);
+    await page.evaluate(n => window.pushEqualSamples(n), count);
+    await page.clock.runFor(45);
+  };
+
+  await push(14);
+  await expect(bars).toHaveCount(14);
+  const first = await colors();
+  const all = [...first];
+  for (let count = 15; count <= 25; count++) {
+    await push(1);
+    const next = await colors();
+    expect(next.slice(0, -1)).toEqual(all.slice(-(14 - 1)));
+    expect(new Set(next).size).toBe(14);
+    expect(await bars.last().evaluate(e => e.style.getPropertyValue("--speed-sample")))
+      .toBe(await bars.first().evaluate(e => e.style.getPropertyValue("--speed-sample")));
+    all.push(next.at(-1));
+  }
+  expect(new Set(all.slice(0, 24)).size).toBe(24);
+  expect(all[24]).toBe(all[0]);
+  expect(all).not.toContain("none");
+
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+  const dark = await colors();
+  expect(new Set(dark).size).toBe(14);
+  expect(dark.at(-1)).not.toBe(first[0]);
+  const bubble = card.locator(".speed-sample-bubble");
+  await expect(bubble).toHaveText("35.6 Mbps");
+  const hues = await card.locator("[data-speed-trace]").evaluate(e =>
+    ["b[data-latest]", ".speed-sample-burst"].map(selector =>
+      e.querySelector(selector).style.getPropertyValue("--sample-hue")));
+  expect(hues[1]).toBe(hues[0]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents stale changes", async ({ context, page }) => {
   await useFixtures(context);
   await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
@@ -847,7 +910,7 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
   await page.clock.fastForward(400);
   await page.evaluate(() => window.fixtureSpeed.sample());
   const samples = trace.locator("[data-sample]");
-  await expect(samples.nth(1)).toHaveAttribute("data-tone", "0");
+  await expect(samples.nth(1)).toHaveAttribute("data-tone", "4");
   expect(await samples.evaluateAll(elements => new Set(elements.map(e => getComputedStyle(e).backgroundImage)).size)).toBe(2);
   await expect(bar).toHaveAttribute("aria-valuenow", "41");
   await card.locator("[data-speed-stop]").click();
