@@ -50,7 +50,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 统计
 
-正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载，并等待进行中的探测和复测结束。引荐地址只保留来源域名。检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 只在正常页面的 CSP 中放行。探测 iframe 通过 `Cache-Control: no-transform` 禁止边缘改写，不向它放开第三方脚本。如果线上仍在 `/probe/` 注入统计脚本，应在 Cloudflare Web Analytics 中仅排除探测页，保留首页统计。
+正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载。优先等自动探测和复测结束，最长等 2.2 秒即启动一次页面统计。页面地址固定为正式首页，引荐地址只保留来源域名；检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 只在正常页面的 CSP 中放行。探测 iframe 通过 `Cache-Control: no-transform` 禁止边缘改写，不向它放开第三方脚本。如果线上仍在 `/probe/` 注入统计脚本，应在 Cloudflare Web Analytics 中仅排除探测页，保留首页统计。
 
 ### 分流诊断与 WebRTC
 
