@@ -26,7 +26,7 @@ Cloudflare 优先按 IP 地址访问公共 DNS 的 trace 页面。按 IP 地址�
 - `dns.google` 和 `myip.ipip.net` 同时有 A 和 AAAA 记录。同一轮检测共用双栈请求，回显计入匹配的地址族。两行都已取得结果时，会取消仍在等待的共享请求。
 - 行内标明使用的备用端点及此前尝试的状态。网络失败会附上耗时。
 - 每张卡片的重试按钮只重新检测当前卡片。顶部“重新检测”在主区域完成后恢复可用，“更多检测”仍在运行时会先完成原来的请求，再补测最新一轮。诊断和复制报告不会混用不同轮次的结果。
-- 国内 IPv6 主端点是 JSONP，脚本加载失败时沙盒 iframe 会立即回报。
+- 国内 IPv6 主端点是 JSONP，由 `/probe/` 沙盒页加载并在页内计时。脚本加载失败，或加载完却没有调用回调（例如维护页），都会立即回报，不等超时。
 - 延迟标签显示首次请求耗时。复测回显与首次一致时，同时显示复测耗时。首次和复测都可能包含 DNS 解析、握手和代理转发。国内 IPv6 主端点和计量端点 `uapis.cn` 只取一次样本。
 
 - 首次检测不等模块脚本：`index.html` 的内联脚本在 HTML 到达时就向各行第一个 JSON/文本端点发出请求（`window.ip0Early`），`app.js` 加载后直接接手这些结果与计时，之后的重试和复测照常请求。每个提前请求从发出时计时，10 秒会实际取消；备用端点胜出时取消仍在进行的请求。内联列表须与 `endpoints.js` 一致，测试会检查。
@@ -42,15 +42,15 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 ### 归属地与国旗
 
-内网、CGNAT、代理 fake-ip 常用地址、文档示例地址等特殊地址直接标注类型。其余地址使用探测端点自带的归属地，或发给免费 IP 数据库 `ipwho.is` 查询，失败时改用 `api.ipapi.is`。Google 栏按网段首地址查询。结果只在当前页面的内存中缓存，最多 64 条、复用 24 小时。打开新版页面时会清理旧版在 `localStorage` 中留下的归属地缓存。
+内网、CGNAT、代理 fake-ip 常用地址、文档示例地址等特殊地址直接标注类型。其余地址使用探测端点自带的归属地，或发给免费 IP 数据库 `ipwho.is` 查询，失败时改用 `api.ipapi.is`。页面一打开就预先连接 `ipwho.is`（只握手，不发送请求），归属地能早约一个往返显示；要测延迟的探测端点一律不预连接，免得首次延迟偏低。Google 栏按网段首地址查询。结果只在当前页面的内存中缓存，最多 64 条、复用 24 小时。打开新版页面时会清理旧版在 `localStorage` 中留下的归属地缓存。
 
-归属地前显示国旗：国家代码取自 ipwho.is，或用浏览器的 `Intl.DisplayNames` 由国家名反查。系统能原生显示国旗 emoji 时（苹果、安卓等）直接使用；`app.js` 用 canvas 检测到不能显示时（主要是 Windows），才给页面加上 `flag-font` 类，启用站内托管的 Twemoji 国旗字体（`public/fonts/`，约 78 KB，来自 country-flag-emoji-polyfill，图形依 CC-BY 4.0 授权，© Twitter），其余设备不下载这个字体。国内 IPv6 主端点的 JSONP 在沙盒 iframe 中运行，只传回 IP。
+归属地前显示国旗：国家代码取自 ipwho.is，或用浏览器的 `Intl.DisplayNames` 由国家名反查。系统能原生显示国旗 emoji 时（苹果、安卓等）直接使用；`app.js` 用 canvas 检测到不能显示时（主要是 Windows），才给页面加上 `flag-font` 类，启用站内托管的 Twemoji 国旗字体（`public/fonts/`，约 78 KB，来自 country-flag-emoji-polyfill，图形依 CC-BY 4.0 授权，© Twitter），其余设备不下载这个字体。国内 IPv6 主端点的 JSONP 在 `/probe/` 沙盒页中运行，只传回 IP；主页面的 CSP 不放行任何第三方脚本（统计脚本除外）。
 
 页面跟随系统切换浅色和深色配色，并在系统要求减少动态效果时关闭动画。
 
 ### 统计
 
-正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载。优先等自动探测和复测结束，最长等 2.2 秒即启动一次页面统计。页面地址固定为正式首页，引荐地址只保留来源域名；检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 只在正常页面的 CSP 中放行。探测 iframe 通过 `Cache-Control: no-transform` 禁止边缘改写，不向它放开第三方脚本。如果线上仍在 `/probe/` 注入统计脚本，应在 Cloudflare Web Analytics 中仅排除探测页，保留首页统计。
+正式站通过 `public/analytics.js` 接入 GA4 的 `ip0 Web` 数据流。标签仅在不含查询参数或片段的正式首页加载。优先等自动探测和复测结束，最长等 2.2 秒即启动一次页面统计。页面地址固定为正式首页，引荐地址只保留来源域名；检测结果不进入 Analytics 事件。Cloudflare Pages 自动注入的 Cloudflare Web Analytics 只在正常页面的 CSP 中放行。探测 iframe 通过 `Cache-Control: no-transform` 禁止边缘改写，只向它放开国内 IPv6 的 JSONP 地址，不放开统计脚本。如果线上仍在 `/probe/` 注入统计脚本，应在 Cloudflare Web Analytics 中仅排除探测页，保留首页统计。
 
 ### 分流诊断与 WebRTC
 
@@ -118,7 +118,7 @@ node scripts/stamp.js
 
 脚本按依赖顺序生成 `public/assets/<文件名>.<内容哈希>.js/css`，更新 HTML 及模块引用，保留之前发布的指纹文件供旧页面过渡。将新生成的指纹文件与源码一起提交；`node --test` 会在引用或资源过期时失败。浏览器重新验证并取得新 HTML 后，会按新的版本号下载脚本和样式。Cloudflare Pages 默认以 `max-age=0, must-revalidate` 提供 HTML。自定义域名的缓存规则可能覆盖默认值，生产域名应让浏览器遵守源站 HTML 缓存头。
 
-也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改国内 IPv6 的 JSONP 回调源码时，同步更新 `app.js` 和 `_headers` 中的回调哈希。只有内容指纹目录内的脚本和样式使用 `immutable` 长期缓存。
+也可以在 Cloudflare Pages 的构建设置里把构建命令设为 `node scripts/stamp.js`。修改 `public/probe/index.html` 的内联脚本时，同步更新 `_headers` 中 `/probe/` 的脚本哈希（`npm test` 会检查）。只有内容指纹目录内的脚本和样式使用 `immutable` 长期缓存。
 
 ## 端点巡检
 

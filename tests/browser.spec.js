@@ -283,7 +283,44 @@ test("validates both samples returned through the Cloudflare sandbox", async ({ 
   await expect(rows.nth(1).locator("[data-latency-value]")).toHaveText(/^复测 \d+ ms$/);
   expect(hits("1.1.1.1/cdn-cgi/trace")).toBe(2);
   expect(hits("[2606:4700:4700::1111]/cdn-cgi/trace")).toBe(2);
-  await expect(page.locator('iframe[title="Cloudflare 探测"]')).toHaveCount(0);
+  await expect(page.locator('iframe[title="IP 探测"]')).toHaveCount(0);
+});
+
+test("runs the domestic IPv6 JSONP echo only inside the probe sandbox", async ({ context, page }) => {
+  const hits = await useFixtures(context, (url) => {
+    if (url.hostname !== "ipv6.testipv6.cn") return;
+    const body = `${url.searchParams.get("callback")}({"ip":"2001:db8::3","type":"ipv6"})`;
+    return { contentType: "text/javascript", body };
+  });
+  const violations = [];
+  page.on("console", (message) => {
+    if (/Content.Security.Policy/i.test(message.text())) violations.push(message.text());
+  });
+  await open(page);
+  await mainDone(page);
+  await page.locator("#ipv6-panel summary").click();
+  const row = page.locator("#domestic-v6");
+  await expect(row.locator("[data-ip]")).toHaveText("2001:db8::3");
+  await expect(row.locator("[data-source]")).toHaveText("ipv6.testipv6.cn");
+  // The second load in the same frame is the reused-connection sample.
+  await expect(row.locator("[data-latency-value]")).toHaveText(/^复测 \d+ ms$/);
+  expect(hits("ipv6.testipv6.cn/ip/")).toBe(2);
+  expect(hits("ip0.hackx64.eu.org/probe/")).toBeGreaterThanOrEqual(1);
+  await expect(page.locator('iframe[title="IP 探测"]')).toHaveCount(0);
+  expect(await page.evaluate(() => "receiveProbe" in window)).toBe(false);
+  expect(violations).toEqual([]);
+});
+
+test("a JSONP body that never calls back fails at once and falls back", async ({ context, page }) => {
+  await useFixtures(context, ({ hostname }) => {
+    if (hostname === "ipv6.testipv6.cn") return { contentType: "text/javascript", body: "/* maintenance */" };
+  });
+  await open(page);
+  await mainDone(page);
+  await page.locator("#ipv6-panel summary").click();
+  const row = page.locator("#domestic-v6");
+  await expect(row.locator("[data-ip]")).toHaveText("2001:db8::1");
+  await expect(row).toContainText("ipv6.testipv6.cn：回显格式异常");
 });
 
 test("rechecks the URL before adding Analytics", async ({ context, page }) => {

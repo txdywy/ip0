@@ -34,15 +34,17 @@ const fetchOptions = {
   referrerPolicy: "no-referrer",
 };
 
-// The sandbox owns the network timing. It takes another sample only when this endpoint wins.
+// public/probe/ fetches IP-literal URLs and runs JSONP echoes in an opaque-origin sandbox, so
+// the main page's CSP never trusts a third-party script. The sandbox owns the network timing
+// and takes another sample only when this endpoint wins.
 async function requestFrame(url, signal) {
   const iframe = document.createElement("iframe");
   iframe.hidden = true;
-  iframe.title = "Cloudflare 探测";
+  iframe.title = "IP 探测";
   iframe.sandbox = "allow-scripts";
   iframe.referrerPolicy = "no-referrer";
   iframe.src = "./probe/";
-  const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表" };
+  const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表", format: "回显格式异常" };
 
   function sampleFrame(signal, initial) {
     return new Promise((resolve, reject) => {
@@ -192,43 +194,6 @@ const requesters = {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   },
-  jsonp(url, signal) {
-    // The provider returns JSONP. An opaque-origin iframe keeps it outside the app.
-    // The error listener reports a failed script load at once instead of waiting for the timeout.
-    const callback = 'function receiveProbe(data) { parent.postMessage({ type: "ip0-domestic-ipv6", ip: data.ip }, "*"); } addEventListener("error", function (event) { if (event.target instanceof HTMLScriptElement) parent.postMessage({ type: "ip0-domestic-ipv6", failed: true }, "*"); }, true);';
-    const callbackHash = "sha256-V79b5CLenettIUM8SDpS8EBzN3ffZwOVe74jU6Rsb7Y=";
-    const iframe = document.createElement("iframe");
-    iframe.hidden = true;
-    iframe.title = "国内 IPv6 探测";
-    iframe.sandbox = "allow-scripts";
-    iframe.referrerPolicy = "no-referrer";
-    iframe.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${callbackHash}' ${url}">
-    <script>${callback}</script>
-    <script src="${url}?callback=receiveProbe&amp;_=${Date.now()}"></script>`;
-
-    return new Promise((resolve, reject) => {
-      function cleanup() {
-        window.removeEventListener("message", onMessage);
-        signal.removeEventListener("abort", onAbort);
-        iframe.remove();
-      }
-      function onMessage(event) {
-        if (event.source !== iframe.contentWindow || event.origin !== "null") return;
-        if (event.data?.type !== "ip0-domestic-ipv6") return;
-        cleanup();
-        // A TypeError lets request() report it as a network failure with its elapsed time.
-        if (event.data.failed) reject(new TypeError("script load failed"));
-        else resolve({ ip: event.data.ip });
-      }
-      function onAbort() {
-        cleanup();
-        reject(signal.reason);
-      }
-      window.addEventListener("message", onMessage);
-      signal.addEventListener("abort", onAbort, { once: true });
-      document.body.append(iframe);
-    });
-  },
 };
 
 const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
@@ -286,7 +251,7 @@ async function request(provider, signal) {
   if (signal?.aborted) throw signal.reason;
   const prefetched = takeEarly(provider);
   if (prefetched) return useEarly(provider, prefetched, signal);
-  if (provider.request === "frame") return requestFrame(provider.url, signal);
+  if (provider.request === "frame" || provider.request === "jsonp") return requestFrame(provider.url, signal);
   if (provider.request === "stun") {
     const started = performance.now();
     const data = await requestStun(provider.url, signal, provider.stack);
@@ -331,7 +296,10 @@ async function fetchAddress(provider, signal) {
 }
 
 async function measureAgain(provider, result, signal) {
-  if (provider.request === "jsonp" || provider.request === "stun" || provider.quota) return { state: "skipped" };
+  if (provider.request === "stun" || provider.quota) {
+    result.dispose?.();
+    return { state: "skipped" };
+  }
   try {
     const { data, ms } = await (result.repeat ? result.repeat(signal) : request(provider, signal));
     const next = readAddress(provider, data);
