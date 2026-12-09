@@ -11,6 +11,7 @@ const policyFor = (path) => headers.match(new RegExp(`^${path.replace(/[.]/g, "\
 const csp = policyFor("/");
 const probePage = read("probe/index.html");
 const probeAllowed = new RegExp(probePage.match(/const allowed = \/(.+)\/;/)[1]);
+const probeScripts = new RegExp(probePage.match(/const scripts = \/(.+)\/;/)[1]);
 const directive = (name) => csp.match(new RegExp(`(?:^|; )${name} ([^;]+)`))[1].split(" ");
 const providers = Object.values(probes).flatMap((families) => Object.values(families).flat());
 
@@ -25,7 +26,11 @@ test("CSP allows every probe and lookup host", () => {
     } else if (provider.request === "frame") {
       assert.ok(probeAllowed.test(provider.url), `probe/index.html does not allow ${provider.url}`);
     } else if (provider.request === "jsonp") {
-      assert.ok(script.includes(`${url.origin}${url.pathname}`), `script-src misses ${url.href}`);
+      // JSONP runs only inside the sandboxed probe page; the main page must not trust it.
+      assert.ok(probeScripts.test(provider.url), `probe/index.html does not load ${provider.url}`);
+      const probeScript = policyFor("/probe/").match(/script-src ([^;]+)/)[1].split(" ");
+      assert.ok(probeScript.includes(`${url.origin}${url.pathname}`), `/probe/ script-src misses ${url.href}`);
+      assert.ok(!script.some((source) => source.includes(url.hostname)), `main script-src still trusts ${url.hostname}`);
     } else {
       assert.ok(connect.includes(url.origin), `connect-src misses ${url.origin}`);
     }
@@ -60,12 +65,11 @@ test("HTML pages carry the expected policies", () => {
   assert.ok(policyFor("/probe/").includes(`script-src '${hash}'`), "probe/index.html script hash is stale");
 });
 
-test("JSONP callback hash matches the sandbox script", () => {
-  const app = read("app.js");
-  const callback = app.match(/const callback = '(.+)';/)[1];
-  const hash = `sha256-${createHash("sha256").update(callback).digest("base64")}`;
-  assert.ok(app.includes(`const callbackHash = "${hash}"`), "app.js callbackHash is stale");
-  assert.ok(directive("script-src").includes(`'${hash}'`), "_headers script-src hash is stale");
+test("the main page runs no third-party script besides analytics", () => {
+  for (const source of directive("script-src")) {
+    assert.ok(/^'(?:self|sha256-[A-Za-z0-9+/=]+)'$|^https:\/\/(?:www\.googletagmanager\.com|static\.cloudflareinsights\.com)$/.test(source), `unexpected script-src ${source}`);
+  }
+  assert.equal(directive("script-src").filter((source) => source.startsWith("'sha256-")).length, 1, "only the inline loading script should be hashed");
 });
 
 test("last-resort endpoints come after every hedged endpoint", () => {
@@ -100,6 +104,14 @@ test("the inline loading screen is allowed by CSP and fits the first round trip"
   assert.ok(!/<link rel="stylesheet"/.test(page.replace(/<noscript>[\s\S]*?<\/noscript>/g, "")), "a render-blocking stylesheet would delay the loading screen");
   // Cloudflare compresses HTML, so the gzip size is what the first round trip carries.
   assert.ok(gzipSync(page).length < 14 * 1024, "compressed index.html should fit in about one TCP round trip (14 KB)");
+});
+
+test("only the location lookup is preconnected, never a host whose latency is measured", () => {
+  const page = read("index.html");
+  const preconnected = [...page.matchAll(/<link rel="preconnect" href="([^"]+)" crossorigin>/g)].map((match) => match[1]);
+  assert.deepEqual(preconnected, [new URL(geoProviders[0].url("192.0.2.1")).origin]);
+  const measured = new Set(providers.filter((provider) => /^https:/.test(provider.url)).map((provider) => new URL(provider.url).origin));
+  for (const origin of preconnected) assert.ok(!measured.has(origin), `${origin} is a probe; a warm connection would skew its latency`);
 });
 
 test("app.js tells the loading screen when the page is ready", () => {

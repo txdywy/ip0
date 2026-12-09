@@ -4,8 +4,10 @@
 <script>
 // Runs in a sandboxed iframe so the main page's CSP can stay host-specific:
 // CSP host sources cannot name IPv6 literals such as [2606:4700:4700::1111].
+// JSONP echoes run here too, so the main page's CSP never trusts a third-party script.
 // Current pages request one sample at a time; older open tabs expect both phases.
 const allowed = /^https:\/\/(?:1\.1\.1\.1|1\.0\.0\.1|\[2606:4700:4700::1111\]|\[2606:4700:4700::1001\])\/cdn-cgi\/trace$/;
+const scripts = /^https:\/\/ipv6\.testipv6\.cn\/ip\/$/;
 async function timed(url, timeout) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -22,20 +24,46 @@ async function timed(url, timeout) {
     clearTimeout(timer);
   }
 }
+function loaded(url, timeout) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    const started = performance.now();
+    let timer;
+    let done = false;
+    function settle(error, body) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      script.remove();
+      const ms = Math.round(performance.now() - started);
+      if (!error) return resolve({ body, ms });
+      reject(Object.assign(new Error(error), { ms }));
+    }
+    window.receiveProbe = (data) => settle(null, { ip: data?.ip });
+    // load fires after the script ran, so a body that never called back is malformed.
+    script.onload = () => settle("format");
+    script.onerror = () => settle("network");
+    script.referrerPolicy = "no-referrer";
+    timer = setTimeout(() => settle("timeout"), timeout);
+    script.src = url + "?callback=receiveProbe&_=" + Date.now();
+    document.head.append(script);
+  });
+}
 addEventListener("message", async (event) => {
   if (event.source !== parent || event.data?.type !== "ip0-probe") return;
   const { id, url, timeout, single } = event.data;
   const reply = (data) => parent.postMessage({ type: "ip0-probe-result", id, ...data }, "*");
-  if (!allowed.test(url)) return reply({ error: "blocked" });
+  const sample = scripts.test(url) ? loaded : allowed.test(url) ? timed : null;
+  if (!sample) return reply({ error: "blocked" });
   try {
-    reply({ phase: "first", ...await timed(url, timeout) });
+    reply({ phase: "first", ...await sample(url, timeout) });
   } catch (error) {
     return reply({ error: error.message, ms: error.ms });
   }
   if (!single) {
     let ms = null;
     try {
-      ms = (await timed(url, timeout)).ms;
+      ms = (await sample(url, timeout)).ms;
     } catch {
       // Old pages display the first sample if the follow-up fails.
     }
