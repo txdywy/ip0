@@ -675,7 +675,7 @@ test("only the two native speed cards remain, with no provider traffic on expans
   const mlab = page.locator('[data-speed-engine="ndt7"]');
   await mlab.locator("[data-speed-start]").evaluate(button => button.click());
   await expect(mlab.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v5.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v6.js")).toBe(0);
   await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
   await expect(page.locator('[href*="openspeedtest.com"], #ookla-speed-card')).toHaveCount(0);
   await expect(page.locator(".speed-tests iframe")).toHaveCount(0);
@@ -1043,7 +1043,7 @@ test("shows a recovery action when the lazy speed module fails", async ({ contex
 test("NDT7 keeps measured values when the run hits its time limit", async ({ context, page }) => {
   await useFixtures(context);
   // A download sample arrives, then the upload never finishes.
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v5.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
       postMessage({status:"正在测试下载…"});
@@ -1072,7 +1072,7 @@ test("NDT7 keeps measured values when the run hits its time limit", async ({ con
 
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
   const hits = await useFixtures(context);
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v5.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
       postMessage({status:"正在选择 M-Lab 节点…"});
@@ -1090,7 +1090,7 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   const start = card.getByRole("button", { name: "同意并开始测速" });
   await expect(start).toHaveAccessibleDescription(/M-Lab 会收集并公开本次的公网 IP 和测量结果/);
   await expect(card.getByRole("checkbox")).toHaveCount(0);
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v5.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v6.js")).toBe(0);
   await start.evaluate(button => button.click());
   await expect(card.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
   await start.click();
@@ -1112,4 +1112,111 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   await expect(bar).toHaveAttribute("aria-valuenow", "100");
   await expect(card.locator("[data-speed-upload-note]")).toBeVisible();
   await expect(card.locator("[data-speed-status]")).toHaveText("测试完成");
+});
+
+test("WebRTC reads the address from the candidate line when type and address are missing", async ({ context, page }) => {
+  await useFixtures(context);
+  // Firefox before 126 and Safari 14.0 expose only RTCIceCandidate.candidate.
+  await context.addInitScript(() => {
+    window.RTCPeerConnection = class extends EventTarget {
+      close() {}
+      createDataChannel() {}
+      async createOffer() {}
+      async setLocalDescription() {
+        const line = "candidate:842163049 1 udp 1677729535 198.51.100.7 52734 typ srflx raddr 0.0.0.0 rport 0 generation 0";
+        this.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: { candidate: line } }));
+        this.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: null }));
+      }
+    };
+  });
+  await open(page);
+  await mainDone(page);
+  await page.locator("#extra-panel summary").click();
+  await page.locator("#enable-webrtc").click();
+  await expect(page.locator("#webrtc [data-ip]").first()).toHaveText("198.51.100.7");
+  // Focus continues from the card instead of falling to <body> when the button disappears.
+  await expect(page.locator("#webrtc-title")).toBeFocused();
+});
+
+test("diagnosis lines update in place and the refresh button gets its focus back", async ({ context, page }) => {
+  const hits = await useFixtures(context);
+  await open(page);
+  await mainDone(page);
+  const first = await page.locator("#verdict-lines li").first().elementHandle();
+  const text = await first.textContent();
+  // Content stays hidden, and unfocusable, until the loading screen has gone.
+  await expect(page.locator("html")).not.toHaveClass(/booting/);
+  await page.locator("#refresh").focus();
+  await expect(page.locator("#refresh")).toBeFocused();
+  await page.keyboard.press("Enter");
+  // The first round used the early request; the second one asks again.
+  await expect.poll(() => hits("uapis.cn/api/v1/network/myip")).toBe(2);
+  await mainDone(page);
+  // An unchanged line keeps its element, so a screen reader does not announce it again.
+  expect(await first.evaluate((item) => item.isConnected)).toBe(true);
+  expect(await first.textContent()).toBe(text);
+  await expect(page.locator("#refresh")).toBeFocused();
+});
+
+test("Cloudflare speed test runs without Object.hasOwn and recovers from a failed engine download", async ({ context, page }) => {
+  await useFixtures(context);
+  // Chrome 87–92, Firefox 79–91 and Safari 14.1–15.3 lack Object.hasOwn.
+  await context.addInitScript(() => { delete Object.hasOwn; });
+  let bundleRequests = 0;
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js*", (route) => {
+    bundleRequests++;
+    if (bundleRequests === 1) return route.fulfill({ status: 503, body: "" });
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: fakeCloudflare({ download: 80e6, upload: 20e6, latency: 9, jitter: 1, downLoadedLatency: 30, upLoadedLatency: 40 }, [{ bps: 80e6, duration: 200 }])
+        .replace("play() {", "play() { if (!Object.hasOwn({ a: 1 }, \"a\")) throw new Error(\"hasOwn\");"),
+    });
+  });
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-start]").click();
+  await expect(card.locator("[data-speed-status]")).toHaveText("测速无法启动。请检查连接或更换浏览器后重试。");
+  // A failed module load is cached by the browser; the retry asks for a fresh URL.
+  await card.locator("[data-speed-start]").click();
+  await page.waitForFunction(() => window.fixtureSpeed);
+  await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect(card.locator("[data-speed-status]")).toHaveText("测试完成");
+  expect(bundleRequests).toBe(2);
+});
+
+test("NDT7 explains an unsupported browser, and its estimate note and wording follow the result", async ({ context, page }) => {
+  await useFixtures(context);
+  let mode = "unsupported";
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: mode === "unsupported"
+      ? `onmessage = () => postMessage({ done: true, unsupported: true, metrics: {}, partial: true });`
+      : mode === "dropped"
+        ? `onmessage = () => postMessage({ done: true, metrics: { download: 30, upload: 9 }, uploadSource: "server", partial: true });`
+        : `onmessage = () => { postMessage({status:"正在测试上传…"}); setTimeout(() => postMessage({sample:{direction:"upload",mbps:7,elapsed:3}}), 50); };`,
+  }));
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="ndt7"]');
+  await card.locator("summary").click();
+  const start = card.getByRole("button", { name: "同意并开始测速" });
+  await start.click();
+  await expect(card.locator("[data-speed-status]")).toHaveText("当前浏览器无法运行 M-Lab 测速（需要 Safari 15.5 或更新版本）。请升级，或改用 Chrome、Edge、Firefox。");
+
+  mode = "dropped";
+  await start.click();
+  await expect(card.locator("[data-speed-status]")).toHaveText("测试中途有连接断开，显示的是断开前的读数。");
+  await expect(card.locator("[data-speed-value=upload]")).toHaveText("9");
+
+  mode = "uploading";
+  await start.focus();
+  await page.keyboard.press("Enter");
+  // Starting disables the focused button; focus moves to the stop button.
+  await expect(card.locator("[data-speed-stop]")).toBeFocused();
+  await expect(card.locator("[data-speed-upload-note]")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(card.locator("[data-speed-status]")).toHaveText("已停止");
+  await expect(card.locator("[data-speed-upload-note]")).toBeHidden();
 });

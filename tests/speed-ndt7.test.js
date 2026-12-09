@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v5.js", import.meta.url), "utf8");
-async function runNdt(drive, stream = false) {
+const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v6.js", import.meta.url), "utf8");
+async function runNdt(drive, stream = false, { nestedWorkers = true } = {}) {
   const messages = [];
   const self = { postMessage: (m) => messages.push(JSON.parse(JSON.stringify(m))) };
-  const context = { self, drive, assert, performance: { now: () => 500 } };
+  const context = { self, drive, assert, performance: { now: () => 500 }, ...(nestedWorkers ? { Worker: class {} } : {}) };
   const simulate = `
     function importScripts() {
       module.exports.test = async (config, callbacks) => {
@@ -79,4 +79,11 @@ test("interrupted NDT7 upload preserves the last server-confirmed sample over th
   }, true);
   assert.deepEqual(messages.at(-2), { uploadServerMbps: 20 });
   assert.deepEqual(messages.at(-1), { done: true, metrics: { upload: 20 }, uploadSource: "server", partial: true });
+});
+
+test("NDT7 reports a browser without nested workers before contacting M-Lab", async () => {
+  let started = false;
+  const result = await runNdt(() => { started = true; return 0; }, false, { nestedWorkers: false });
+  assert.equal(started, false);
+  assert.deepEqual(result, { done: true, unsupported: true, metrics: {}, partial: true });
 });

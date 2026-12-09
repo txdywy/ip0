@@ -145,9 +145,14 @@ function requestStun(url, signal, family) {
     }
     connection.addEventListener("icecandidate", ({ candidate }) => {
       if (!candidate) return finish();
-      if (candidate.type === "srflx" && candidate.address) {
-        addresses.add(candidate.address);
-        if (getAddress(candidate.address)?.family === family) finish();
+      // RTCIceCandidate.type and .address arrived in Firefox 126 and Safari 14.1; older browsers
+      // only give the SDP line "candidate:<foundation> <component> <protocol> <priority> <address> <port> typ <type> …".
+      const fields = String(candidate.candidate ?? "").split(" ");
+      const type = candidate.type ?? fields[fields.indexOf("typ") + 1];
+      const address = candidate.address ?? fields[4];
+      if (type === "srflx" && address) {
+        addresses.add(address);
+        if (getAddress(address)?.family === family) finish();
       }
     });
     connection.addEventListener("icegatheringstatechange", () => {
@@ -612,7 +617,7 @@ function compareGoogle(probes) {
     if (matches.length) {
       google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
     } else if (peers.length) {
-      google.compareNotes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口均不在此网段`];
+      google.compareNotes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口${peers.length > 1 ? "均" : ""}不在此网段`];
     } else {
       google.compareNotes = [];
     }
@@ -646,11 +651,22 @@ function panelBusy(panel) {
   return runningPanels.has(panel) || [...retryingCards].some((card) => panelFor(card) === panel);
 }
 
+// Disabling the focused button drops keyboard focus to <body>; give it back once the button
+// is usable again, unless the person has moved on in the meantime.
+function setDisabled(button, disabled) {
+  if (disabled && !button.disabled && document.activeElement === button) button.dataset.refocus = "";
+  button.disabled = disabled;
+  if (!disabled && button.dataset.refocus !== undefined) {
+    delete button.dataset.refocus;
+    if (!document.activeElement || document.activeElement === document.body) button.focus({ preventScroll: true });
+  }
+}
+
 function updateControls() {
-  refresh.disabled = panelBusy("main");
+  setDisabled(refresh, panelBusy("main"));
   for (const button of retryButtons) {
     const card = button.closest(".card");
-    button.disabled = runningPanels.has(panelFor(card)) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled);
+    setDisabled(button, runningPanels.has(panelFor(card)) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled));
   }
   if (runningPanels.has("main") || [...retryingCards].some((card) => card.closest("#ipv6-panel"))) {
     setStatus(ipv6Count, "检测中", "loading");
@@ -806,17 +822,19 @@ function renderVerdict() {
       literalHost: probe.provider?.literal ? hostOf(probe.provider) : "",
     }]));
   const lines = diagnose(rowsFor("IPv4"), rowsFor("IPv6"));
-  if (lines.length !== verdictList.children.length || lines.some(({ tone, text }, index) => {
-    const item = verdictList.children[index];
-    return item.dataset.tone !== tone || item.textContent !== text;
-  })) {
-    verdictList.replaceChildren(...lines.map(({ tone, text }) => {
-      const item = document.createElement("li");
-      item.dataset.tone = tone;
-      item.textContent = text;
-      return item;
-    }));
-  }
+  // The list is a polite live region: touch only the lines that changed, so a screen reader
+  // announces each new finding once instead of re-reading the whole diagnosis.
+  const items = verdictList.children;
+  lines.forEach(({ tone, text }, index) => {
+    let item = items[index];
+    if (!item) {
+      item = document.createElement("li");
+      verdictList.append(item);
+    }
+    if (item.dataset.tone !== tone) item.dataset.tone = tone;
+    if (item.textContent !== text) item.textContent = text;
+  });
+  while (items.length > lines.length) items[items.length - 1].remove();
   renderGlance();
 }
 
@@ -957,6 +975,12 @@ if (needsFlagFont()) document.documentElement.classList.add("flag-font");
 
 enableWebrtc.addEventListener("click", () => {
   webrtcEnabled = true;
+  // Hiding the focused button would drop focus to <body>; continue from the card heading.
+  if (document.activeElement === enableWebrtc) {
+    const heading = document.querySelector("#webrtc-title");
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
   enableWebrtc.hidden = true;
   webrtcPending = true;
   startQueuedExtra();
