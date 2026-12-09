@@ -185,3 +185,17 @@ test("a regional endpoint returning a successful but malformed echo is a contrac
   assert.match(results[1].note, /没有有效 IP/);
   assert.match(results[2].note, /预期 IPv4，实际回显 IPv6/);
 });
+
+test("a China-only endpoint without CORS fails only when its body is a real echo", async () => {
+  const ipip = (name) => ({ ...probe(`https://myip.ipip.net/${name}`, "dual"), region: "cn" });
+  const results = await runHealthChecks({
+    ipv6: false,
+    geo: [],
+    probeGroups: { domestic: { IPv4: [ipip("notice"), ipip("echo")] } },
+    // Abroad the service sometimes answers 200 with a notice page and no CORS header.
+    request: async (url) => new Response(url.endsWith("notice") ? "<html>访问受限</html>" : JSON.stringify({ ip: "203.0.113.9" })),
+  });
+  assert.deepEqual(results.map(({ state }) => state), ["unverified", "fail"]);
+  assert.match(results[0].note, /可能受区域限制.*回显不是 IP 数据/);
+  assert.match(results[1].note, /缺少跨域许可/);
+});

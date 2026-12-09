@@ -27,6 +27,16 @@ export function runnerHasIPv6(interfaces = networkInterfaces()) {
 // Only mismatches observable in a successful reply are definitive for regional services.
 class EndpointContractError extends Error {}
 
+async function isEcho(provider, response) {
+  try {
+    const text = await response.clone().text();
+    const data = provider.request === "text" ? text : JSON.parse(text);
+    return Boolean(getAddress(provider.read(data).ip));
+  } catch {
+    return false;
+  }
+}
+
 async function fetchFor(provider, request) {
   const url = new URL(provider.url);
   if (provider.request === "jsonp") url.searchParams.set("callback", "receiveProbe");
@@ -39,7 +49,13 @@ async function fetchFor(provider, request) {
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   if (provider.request !== "jsonp") {
     const allowed = response.headers.get("access-control-allow-origin");
-    if (allowed !== "*" && allowed !== requestOrigin) throw new EndpointContractError(`缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`);
+    if (allowed !== "*" && allowed !== requestOrigin) {
+      const missing = `缺少跨域许可（access-control-allow-origin: ${allowed ?? "无"}）`;
+      // A China-only service may answer an overseas runner with a block or notice page. Only a
+      // genuine IP echo without the header proves the service dropped CORS.
+      if (provider.region === "cn" && !await isEcho(provider, response)) throw new Error(`${missing}，且回显不是 IP 数据`);
+      throw new EndpointContractError(missing);
+    }
   }
   if (provider.request === "bytes") return new Uint8Array(await response.arrayBuffer());
   if (["text", "frame"].includes(provider.request)) return response.text();

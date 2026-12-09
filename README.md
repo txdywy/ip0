@@ -120,7 +120,7 @@ node scripts/stamp.js
 
 ## 端点巡检
 
-`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。巡检会尝试 IPv6-only 端点并按 IPv4、IPv6 分别发送标准 STUN Binding 请求。运行器无对应网络或无法确认该地址族的 UDP 通路时标记“未验证”，不等同于通过或服务故障。双栈 HTTPS 单次只验证实际返回的地址族。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
+`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。巡检会尝试 IPv6-only 端点并按 IPv4、IPv6 分别发送标准 STUN Binding 请求。运行器无对应网络或无法确认该地址族的 UDP 通路时标记“未验证”，不等同于通过或服务故障。双栈 HTTPS 单次只验证实际返回的地址族。标为 `region: "cn"` 的端点（目前是 `myip.ipip.net`）只对中国大陆访客开放，境外运行器请求失败，或收到不带跨域头的非回显页面时记为“未验证”；只有返回了有效 IP 回显却缺少跨域头、或回显格式不对时才算异常。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
 
 ## 测试
 
@@ -144,4 +144,4 @@ npm run test:browser
 - **Cloudflare**：使用本地托管的 `@cloudflare/speedtest@1.17.0`（MIT），通过官方边缘端点测下载、上传、空载和负载延迟。SDK 只用持续 250 ms 以上的传输计算负载延迟，约 300 Mbps 以上的线路取不到这两项，此时它们显示“—”，结果仍算完成并注明原因。实时曲线和 SDK 汇总一样，忽略短于 10 ms 的请求。关闭 SDK 日志端点，不测丢包。单次配置总负载约 60.4 MB，不含协议开销；有单请求和整轮时限。不代表接入线路峰值。阶段进度和实时读数来自 SDK 回调，不用估算秒数伪装进度。
 - **M-Lab NDT7**：使用本地托管的 `@m-lab/ndt7@0.1.5`（Apache 2.0）。访客明确同意数据政策后才向 Locate v2 选点并通过 WSS 测速。M-Lab 将公开保存连接公网 IP 和结果，本站不留同意记录；每次开始前须单独同意。上传优先展示服务端应用层确认的有效样本；若服务端没有返回该指标，采用官方客户端扣除 WebSocket 缓冲区后的速率并标注“浏览器侧估算”。包装 worker 现为 `ip0-worker-v5.js`：某个方向中途断开、没有完成回调时，优先保留已取得的服务端上传读数，否则采用该方向最后一次实时读数，并标为部分完成。整轮时限 55 秒（每个方向最多 10 秒连接加 12 秒看门狗，另加选点时间）；到时限时保留已显示的数值，按部分完成结束。旧版 worker 文件仍保留，供部署前打开的页面使用。
 
-依赖版权声明随文件部署在 `public/vendor/`。NDT7 三个上游脚本从 npm 包原样复制，外层 `ip0-worker-v3.js` 管理结果和终止。Cloudflare SDK 分发包用 esbuild 0.27.7 以 `--target=safari14,chrome86,firefox79 --supported:destructuring=true --format=esm --minify` 转成兼容浏览器的模块。更新 vendor 时保留旧的带版本号路径，以供仍在用上一版首页的浏览器。
+依赖版权声明随文件部署在 `public/vendor/`。NDT7 三个上游脚本从 npm 包原样复制，外层 `ip0-worker-v5.js` 管理结果和终止。Cloudflare SDK 分发包用 esbuild 0.27.7 以 `--target=safari14,chrome86,firefox79 --supported:destructuring=true --format=esm --minify` 转成兼容浏览器的模块。更新 vendor 时保留旧的带版本号路径，以供仍在用上一版首页的浏览器。
