@@ -179,3 +179,21 @@ test("the speed integration grants only provider-scoped network permissions", ()
   }
   assert.doesNotMatch(policyFor("/probe/"), /speedtest|measurementlab/);
 });
+
+test("unknown paths get a static 404 page and nothing can frame the site from elsewhere", () => {
+  // Without 404.html, Pages serves index.html for every path, with no CSP or frame protection.
+  const page = read("404.html");
+  assert.match(page, /<meta name="robots" content="noindex">/);
+  assert.doesNotMatch(page, /<script/i);
+  assert.match(page, /href="\/"/);
+  assert.match(headers.match(/^\/\*\n((?:  .+\n?)+)/m)[1], /X-Frame-Options: SAMEORIGIN/);
+});
+
+test("the outdated-browser check covers every feature the page relies on", () => {
+  const script = read("index.html").match(/<script>([\s\S]*?)<\/script>/)[1];
+  for (const feature of ["noModule", "BigInt", "replaceChildren", "Promise.any", 'CSS.supports("inset", "0")']) {
+    assert.ok(script.includes(feature), `missing ${feature}`);
+  }
+  // The translate property needs Chrome 104; the page targets Chrome 87.
+  assert.doesNotMatch(read("style.css"), /^\s*translate:/m);
+});

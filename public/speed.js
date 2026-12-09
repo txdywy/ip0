@@ -254,6 +254,9 @@ function end(run, message, state = "error") {
     run.samples = [];
     paintTrace(run);
     for (const output of card.querySelectorAll("[data-speed-value]")) output.textContent = "—";
+    // The estimate note describes a value that is no longer shown.
+    const uploadNote = card.querySelector("[data-speed-upload-note]");
+    if (uploadNote) uploadNote.hidden = true;
   }
   setStatus(card, message);
   updateButtons();
@@ -310,8 +313,31 @@ function cloudflarePoints(results, type) {
   return (list ?? []).filter(({ duration }) => !(duration < 10)).map(({ bps }) => bps / 1e6);
 }
 
+// esbuild lowered the bundle's syntax but cannot add missing built-ins. It calls Object.hasOwn
+// (Chrome 93, Safari 15.4, Firefox 92) when a direction finishes; without it the upload never
+// starts. It also reads nextHopProtocol from resource timing to estimate handshakes; an empty
+// value makes it skip that estimate.
+function prepareCloudflareRuntime() {
+  Object.hasOwn ??= (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const timing = globalThis.PerformanceResourceTiming?.prototype;
+  if (timing && !("nextHopProtocol" in timing)) Object.defineProperty(timing, "nextHopProtocol", { configurable: true, get: () => "" });
+}
+
+// A failed dynamic import is remembered for that URL, so a retry asks for a fresh one.
+let cloudflareImportFailures = 0;
+async function loadCloudflare() {
+  const retry = cloudflareImportFailures ? "?retry=" + cloudflareImportFailures : "";
+  try {
+    return (await import("./vendor/cloudflare-speedtest-1.17.0/speedtest.js" + retry)).default;
+  } catch (error) {
+    cloudflareImportFailures++;
+    throw error;
+  }
+}
+
 async function cloudflare(run) {
-  const { default: SpeedTest } = await import("./vendor/cloudflare-speedtest-1.17.0/speedtest.js");
+  prepareCloudflareRuntime();
+  const SpeedTest = await loadCloudflare();
   if (active !== run) return;
   // 60.4 MB maximum configured payload (excluding protocol overhead).
   const measurements = [{ type: "latency", numPackets: 8 }];
@@ -379,7 +405,7 @@ async function cloudflare(run) {
 }
 
 function ndt7(run) {
-  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v5.js", import.meta.url));
+  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v6.js", import.meta.url));
   const uploadNote = run.card.querySelector("[data-speed-upload-note]");
   let uploadServerMbps;
   const preserveServerUpload = () => {
@@ -397,9 +423,13 @@ function ndt7(run) {
   run.stop = () => { clearTimeout(timer); worker.terminate(); };
   worker.onmessage = ({ data }) => {
     if (active !== run) return;
-    if (data.done) {
+    if (data.done && data.unsupported) {
+      end(run, "当前浏览器无法运行 M-Lab 测速（需要 Safari 15.5 或更新版本）。请升级，或改用 Chrome、Edge、Firefox。");
+    } else if (data.done) {
       uploadNote.hidden = data.uploadSource !== "client";
-      show(run, data.metrics, data.partial);
+      // A partial run with both values means a direction dropped and kept its last reading.
+      const complete = ["download", "upload"].every((key) => Number.isFinite(data.metrics?.[key]) && data.metrics[key] > 0);
+      show(run, data.metrics, data.partial, complete ? "测试中途有连接断开，显示的是断开前的读数。" : undefined);
     } else if (Number.isFinite(data.uploadServerMbps) && data.uploadServerMbps > 0) {
       uploadServerMbps = data.uploadServerMbps;
     } else if (ndtPhases.has(data.status)) setRunPhase(run, ndtPhases.get(data.status));
@@ -428,7 +458,10 @@ async function start(card) {
     card.querySelector("[data-speed-upload-note]").hidden = true;
   }
   const run = active = { card, stop: () => {}, progress: 0, samples: [], sampleCount: 0 };
+  const hadFocus = document.activeElement === card.querySelector("[data-speed-start]");
   updateButtons();
+  // Disabling the focused start button would drop keyboard focus to <body>.
+  if (hadFocus) card.querySelector("[data-speed-stop]").focus({ preventScroll: true });
   for (const output of card.querySelectorAll("[data-speed-value]")) output.textContent = "—";
   setSpeedState(card, "running");
   setProgress(card, 0, "正在准备测速");

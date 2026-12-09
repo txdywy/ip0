@@ -13,13 +13,13 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.cd5f1c05a5.css" as="style">
+  <link rel="preload" href="./assets/style.c73e7fd26b.css" as="style">
   <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
   <link rel="modulepreload" href="./assets/endpoints.0cfd7f8bf6.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <script defer src="./assets/analytics.3b61e03a44.js"></script>
-  <script type="module" src="./assets/app.79c9b81346.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.cd5f1c05a5.css"></noscript>
+  <script type="module" src="./assets/app.0a4bb29653.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.c73e7fd26b.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -65,8 +65,10 @@
     // 这段内联脚本只用 Chrome 55、Safari 11 也能解析的语法（不用 ?.、??、??=、无参数 catch），
     // 好让过旧的浏览器至少能看到提示，而不是一直转圈。
     // @legacy-start
-    // 页面模块需要 Chrome/Edge 86+、Safari 14+、Firefox 79+（??=、replaceChildren、BigInt）。
-    window.ip0Legacy = !("noModule" in HTMLScriptElement.prototype && typeof BigInt === "function" && "replaceChildren" in Element.prototype);
+    // 页面需要 Chrome/Edge 87+、Safari 14.1+、Firefox 79+：脚本用 ??=、replaceChildren、BigInt
+    //（Promise.any 与 ??= 同期出现，可挡住 Firefox 78），样式用 inset（Chrome 87、Safari 14.1）。
+    window.ip0Legacy = !("noModule" in HTMLScriptElement.prototype && typeof BigInt === "function" && "replaceChildren" in Element.prototype
+      && typeof Promise.any === "function" && !!window.CSS && CSS.supports("inset", "0"));
     // @legacy-end
 
     // 提前探测：HTML 一到就发出各行主端点的请求，不等模块脚本下载执行；app.js 加载后直接接手结果。

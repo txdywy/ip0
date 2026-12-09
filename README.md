@@ -56,7 +56,7 @@ ip111.cn 的谷歌栏嵌入的 `sspanel.net/ip.php` 校验来源，其他站点�
 
 IPv4 卡片下方的“分流诊断”比较探测端点回显的地址，并列出落在 Google DNS 回显网段内的已测出口。窄屏下可点击页首的概览跳到对应卡片。
 
-WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，卡片显示每个地址族首个匹配的地址。诊断将这项观测与同地址族的网页出口比较，无法取得回显时显示“未验证”。
+WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，卡片显示每个地址族首个匹配的地址。Firefox 126、Safari 14.1 之前的 `RTCIceCandidate` 没有 `type` 和 `address`，这时从候选行文本（`candidate:… <地址> <端口> typ srflx …`）中解析。分流诊断列表是读屏的礼貌播报区，只更新有变化的条目，避免每次都重读整张列表。诊断将这项观测与同地址族的网页出口比较，无法取得回显时显示“未验证”。
 
 “复制结果”把当前各行的状态、归属地、耗时、失败原因和诊断整理成纯文本。剪贴板不可用时，整页报告和单项地址都会提供已选中的文本。
 
@@ -70,7 +70,7 @@ WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，�
 
 ### 旧浏览器与手机端
 
-页面模块需要 Chrome/Edge 86+、Safari 和 iOS 14+、Firefox 79+，国内主流 Chromium 内核浏览器（微信 XWeb、QQ、UC 新版、华为、小米等）都在此范围内。内联脚本只用 Chrome 55、Safari 11 也能解析的语法（测试会检查它不含 `?.`、`??`、`??=` 和无参数 `catch`），并检查 `noModule`、`BigInt` 和 `replaceChildren`：浏览器过旧时，加载画面改为提示升级或换用新版浏览器，不再一直转圈，也不发提前探测请求；在微信、QQ、微博、支付宝、钉钉等内置浏览器里，提示点右上角菜单“在浏览器打开”。
+页面需要 Chrome/Edge 87+、Safari 和 iOS 14.1+、Firefox 79+，国内主流 Chromium 内核浏览器（微信 XWeb、QQ、UC 新版、华为、小米等）都在此范围内。内联脚本只用 Chrome 55、Safari 11 也能解析的语法（测试会检查它不含 `?.`、`??`、`??=` 和无参数 `catch`），并检查 `noModule`、`BigInt`、`replaceChildren`、`Promise.any`（与 `??=` 同期出现，可挡住 Firefox 78）和 `CSS.supports("inset", "0")`（Chrome 86、Safari 14.0 不支持，页面布局依赖它）：浏览器过旧时，加载画面改为提示升级或换用新版浏览器，不再一直转圈，也不发提前探测请求；在微信、QQ、微博、支付宝、钉钉等内置浏览器里，提示点右上角菜单“在浏览器打开”。
 
 手机端：`text-size-adjust` 阻止 iOS 横屏和部分安卓浏览器自动放大字号；按钮和链接去掉点按高亮，并用 `touch-action: manipulation` 消除旧 WebView 的点击延迟；悬停效果只在 `@media (hover: hover)` 下生效，点按后不会停留在悬停样式。
 
@@ -88,6 +88,8 @@ WebRTC 通过 Cloudflare 或 Google 的 STUN 服务按地址族采集回显，�
 ## 站点发现
 
 正式首页的 canonical、`robots.txt`、`sitemap.xml` 和 `llms.txt` 都指向 `https://ip0.hackx64.eu.org/`。如果更换正式域名，记得同步更新这些文件以及分析和巡检的站点地址。探测 iframe 使用 `X-Robots-Tag: noindex`，无需在 robots.txt 禁止抓取它。
+
+不存在的路径返回静态的 `404.html`（404 状态、`noindex`、不含脚本）。没有它时 Cloudflare Pages 会对任意路径返回首页，而首页的 CSP 只配置在 `/` 和 `/index.html` 上，这些副本既没有 CSP 也没有 `frame-ancestors`，可被其他站点嵌入。全站另设 `X-Frame-Options: SAMEORIGIN` 作为兜底。
 
 ## 本地运行
 
@@ -120,7 +122,7 @@ node scripts/stamp.js
 
 ## 端点巡检
 
-`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。巡检会尝试 IPv6-only 端点并按 IPv4、IPv6 分别发送标准 STUN Binding 请求。运行器无对应网络或无法确认该地址族的 UDP 通路时标记“未验证”，不等同于通过或服务故障。双栈 HTTPS 单次只验证实际返回的地址族。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
+`.github/workflows/endpoints.yml` 每天运行 `node scripts/check-endpoints.js`，逐个请求探测和归属地端点，检查 HTTP 状态、按请求来源校验跨域许可头，并验证回显 IP 的地址族。巡检会尝试 IPv6-only 端点并按 IPv4、IPv6 分别发送标准 STUN Binding 请求。运行器无对应网络或无法确认该地址族的 UDP 通路时标记“未验证”，不等同于通过或服务故障。双栈 HTTPS 单次只验证实际返回的地址族。标为 `region: "cn"` 的端点（目前是 `myip.ipip.net`）只对中国大陆访客开放，境外运行器请求失败，或收到不带跨域头的非回显页面时记为“未验证”；只有返回了有效 IP 回显却缺少跨域头、或回显格式不对时才算异常。发现异常时自动开一个 issue，已有未关闭的同名 issue 时改为追加评论。也可以在 Actions 页面手动运行。
 
 ## 测试
 
@@ -142,6 +144,6 @@ npm run test:browser
 首页各测速卡默认折叠。测速控制模块 `speed.js` 在首次展开测速卡时才由 `app.js` 动态加载，加载前“开始测速”保持禁用；加载失败时卡内可重新加载页面。未打开测速卡的访客不会下载或执行它。展开不启动测试，不下载第三方测速引擎，也不连接测速服务。一次只运行一项；收起卡片、离开页面或页面切到后台都会停止，手机切到后台时 JS 会被挂起，继续测会得到偏低的结果。进度按真实阶段推进，不展示猜测的剩余时间。开始时的流光仅表示连接活动；实线与信号图在收到真实样本后推进。某阶段等待较久时显示说明，不改动进度；系统开启减少动态效果后不播放动画。统计与原有 IP 检测不读取测速结果。
 
 - **Cloudflare**：使用本地托管的 `@cloudflare/speedtest@1.17.0`（MIT），通过官方边缘端点测下载、上传、空载和负载延迟。SDK 只用持续 250 ms 以上的传输计算负载延迟，约 300 Mbps 以上的线路取不到这两项，此时它们显示“—”，结果仍算完成并注明原因。实时曲线和 SDK 汇总一样，忽略短于 10 ms 的请求。关闭 SDK 日志端点，不测丢包。单次配置总负载约 60.4 MB，不含协议开销；有单请求和整轮时限。不代表接入线路峰值。阶段进度和实时读数来自 SDK 回调，不用估算秒数伪装进度。
-- **M-Lab NDT7**：使用本地托管的 `@m-lab/ndt7@0.1.5`（Apache 2.0）。访客明确同意数据政策后才向 Locate v2 选点并通过 WSS 测速。M-Lab 将公开保存连接公网 IP 和结果，本站不留同意记录；每次开始前须单独同意。上传优先展示服务端应用层确认的有效样本；若服务端没有返回该指标，采用官方客户端扣除 WebSocket 缓冲区后的速率并标注“浏览器侧估算”。包装 worker 现为 `ip0-worker-v5.js`：某个方向中途断开、没有完成回调时，优先保留已取得的服务端上传读数，否则采用该方向最后一次实时读数，并标为部分完成。整轮时限 55 秒（每个方向最多 10 秒连接加 12 秒看门狗，另加选点时间）；到时限时保留已显示的数值，按部分完成结束。旧版 worker 文件仍保留，供部署前打开的页面使用。
+- **M-Lab NDT7**：使用本地托管的 `@m-lab/ndt7@0.1.5`（Apache 2.0）。访客明确同意数据政策后才向 Locate v2 选点并通过 WSS 测速。M-Lab 将公开保存连接公网 IP 和结果，本站不留同意记录；每次开始前须单独同意。上传优先展示服务端应用层确认的有效样本；若服务端没有返回该指标，采用官方客户端扣除 WebSocket 缓冲区后的速率并标注“浏览器侧估算”。包装 worker 现为 `ip0-worker-v6.js`：ndt7 在 worker 内再启动收发 worker，Safari/iOS 15.5 之前不支持嵌套 worker，v6 在联系 M-Lab 之前就检测并明确提示浏览器不支持；某个方向中途断开、没有完成回调时，优先保留已取得的服务端上传读数，否则采用该方向最后一次实时读数，并标为部分完成。整轮时限 55 秒（每个方向最多 10 秒连接加 12 秒看门狗，另加选点时间）；到时限时保留已显示的数值，按部分完成结束。旧版 worker 文件仍保留，供部署前打开的页面使用。
 
-依赖版权声明随文件部署在 `public/vendor/`。NDT7 三个上游脚本从 npm 包原样复制，外层 `ip0-worker-v3.js` 管理结果和终止。Cloudflare SDK 分发包用 esbuild 0.27.7 以 `--target=safari14,chrome86,firefox79 --supported:destructuring=true --format=esm --minify` 转成兼容浏览器的模块。更新 vendor 时保留旧的带版本号路径，以供仍在用上一版首页的浏览器。
+依赖版权声明随文件部署在 `public/vendor/`。NDT7 三个上游脚本从 npm 包原样复制，外层 `ip0-worker-v6.js` 管理结果和终止。Cloudflare SDK 分发包用 esbuild 0.27.7 以 `--target=safari14,chrome86,firefox79 --supported:destructuring=true --format=esm --minify` 转成兼容浏览器的模块。esbuild 只转换语法、不补内置函数，`speed.js` 在导入前补上分发包用到的 `Object.hasOwn`（Chrome 93、Safari 15.4、Firefox 92 才有），并为缺少 `nextHopProtocol` 的浏览器补一个空值。动态导入失败会被浏览器记住，重试时换用带 `?retry=` 的地址重新下载。更新 vendor 时保留旧的带版本号路径，以供仍在用上一版首页的浏览器。

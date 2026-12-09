@@ -274,7 +274,8 @@ h3 { font-size: 1rem; }
   position: absolute;
   left: clamp(var(--sample-bubble-half), var(--sample-x), 100% - var(--sample-bubble-half));
   bottom: calc(var(--sample-y) + .24rem);
-  translate: -50% 0;
+  /* Centred with transform rather than the translate property, which needs Chrome 104. */
+  transform: translateX(-50%);
   inline-size: min(6.2rem, 100%);
   padding: .12rem .25rem;
   box-sizing: border-box;
@@ -302,10 +303,10 @@ h3 { font-size: 1rem; }
   animation: speed-sample-spark .92s both;
 }
 @keyframes speed-sample-lift {
-  0% { opacity: .85; transform: translateY(.24rem) scale(.88); }
-  27%, 63% { opacity: 1; transform: translateY(-.31rem) scale(1); }
-  78% { opacity: .85; transform: translateY(-.44rem) scale(.98); }
-  100% { opacity: 0; transform: translateY(-.68rem) scale(.94); }
+  0% { opacity: .85; transform: translate(-50%, .24rem) scale(.88); }
+  27%, 63% { opacity: 1; transform: translate(-50%, -.31rem) scale(1); }
+  78% { opacity: .85; transform: translate(-50%, -.44rem) scale(.98); }
+  100% { opacity: 0; transform: translate(-50%, -.68rem) scale(.94); }
 }
 @keyframes speed-sample-spark {
   0%, 59% { opacity: 0; transform: translate(-50%, -.32rem) scale(.4); }
@@ -327,4 +328,12 @@ h3 { font-size: 1rem; }
   .speed-sample-bubble { animation: none; }
   .speed-sample-burst::after { content: none; }
   .speed-card[data-speed-state="running"] .speed-track-buffer::after { animation: none; }
+}
+
+/* Windows high-contrast mode drops gradients and author colours, which would leave the speed
+   progress fill and the sample bars invisible. Paint them with system colours instead. */
+@media (forced-colors: active) {
+  .speed-track { border: 1px solid CanvasText; }
+  .speed-track-fill, .speed-trace b[data-sample] { forced-color-adjust: none; background: CanvasText; }
+  .speed-trace b[data-latest] { background: Highlight; box-shadow: none; }
 }
