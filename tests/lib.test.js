@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   contains, countryCode, diagnose, readStun, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
-  speedOf,
+  networkDuration, speedOf,
 } from "../public/lib.js";
 
 test("getAddress parses addresses and networks", () => {
@@ -127,4 +127,15 @@ test("diagnose compares observed exits and reports WebRTC by address family", ()
   assert.match(diagnose({ domestic, overseas: error, google: row("8.8.8.0/24") })[1].text,
     /^国内出口未落在 Google DNS 回显网段内$/);
   assert.match(diagnose({ domestic: { state: "loading" } })[0].text, /正在检测/);
+});
+
+test("networkDuration reads this request's Resource Timing entry", () => {
+  const entries = [
+    { startTime: 100, responseEnd: 180 },
+    { startTime: 500.4, responseEnd: 612.2 },
+  ];
+  assert.equal(networkDuration(entries, 500), 112, "uses the entry that started with this request");
+  assert.equal(networkDuration(entries, 600), null, "an older request to the same URL does not count");
+  assert.equal(networkDuration([{ startTime: 500, responseEnd: 0 }], 500), null, "an unfinished entry does not count");
+  assert.equal(networkDuration([], 500), null);
 });

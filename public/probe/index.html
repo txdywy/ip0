@@ -8,6 +8,16 @@
 // Current pages request one sample at a time; older open tabs expect both phases.
 const allowed = /^https:\/\/(?:1\.1\.1\.1|1\.0\.0\.1|\[2606:4700:4700::1111\]|\[2606:4700:4700::1001\])\/cdn-cgi\/trace$/;
 const scripts = /^https:\/\/ipv6\.testipv6\.cn\/ip\/$/;
+// Latency comes from the browser's Resource Timing record when it has one: timing around the
+// promise also counts time the callback waited while the page's main thread was busy.
+function networkMs(url, started) {
+  const entries = performance.getEntriesByName(url, "resource");
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const { startTime, responseEnd } = entries[index];
+    if (startTime >= started - 1 && responseEnd > startTime) return Math.round(responseEnd - startTime);
+  }
+  return Math.round(performance.now() - started);
+}
 async function timed(url, timeout) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -15,7 +25,8 @@ async function timed(url, timeout) {
   try {
     const response = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal });
     if (!response.ok) throw new Error("HTTP " + response.status);
-    return { body: await response.text(), ms: Math.round(performance.now() - started) };
+    const body = await response.text();
+    return { body, ms: networkMs(url, started) };
   } catch (error) {
     const failure = new Error(controller.signal.aborted ? "timeout" : error instanceof TypeError ? "network" : error.message);
     failure.ms = Math.round(performance.now() - started);
@@ -35,9 +46,8 @@ function loaded(url, timeout) {
       done = true;
       clearTimeout(timer);
       script.remove();
-      const ms = Math.round(performance.now() - started);
-      if (!error) return resolve({ body, ms });
-      reject(Object.assign(new Error(error), { ms }));
+      if (!error) return resolve({ body, ms: networkMs(script.src, started) });
+      reject(Object.assign(new Error(error), { ms: Math.round(performance.now() - started) }));
     }
     window.receiveProbe = (data) => settle(null, { ip: data?.ip });
     // load fires after the script ran, so a body that never called back is malformed.

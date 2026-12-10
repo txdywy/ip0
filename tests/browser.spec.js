@@ -323,6 +323,38 @@ test("a JSONP body that never calls back fails at once and falls back", async ({
   await expect(row).toContainText("ipv6.testipv6.cn：回显格式异常");
 });
 
+test("loading animations run only where they can be seen and stop once the checks finish", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  await useFixtures(context, async ({ hostname }) => {
+    if (hostname === "uapis.cn" || hostname === "api6.ipify.org") await release.promise;
+  });
+  await open(page);
+  await expect(page.locator("html")).not.toHaveClass(/booting/);
+  const running = (selector) => page.evaluate((selector) => document.getAnimations()
+    .filter((animation) => animation.playState === "running" && animation.effect?.target?.closest(selector)).length, selector);
+  try {
+    await expect.poll(() => running("#domestic")).toBeGreaterThan(0);
+    // A closed panel's rows are still loading, but nothing there can be seen.
+    await expect(page.locator("#overseas-v6 .address")).toHaveAttribute("data-state", "loading");
+    expect(await running("#ipv6-panel .card")).toBe(0);
+    const summary = page.locator("#ipv6-panel summary");
+    await summary.click();
+    await expect.poll(() => running("#ipv6-panel .card")).toBeGreaterThan(0);
+    // Closing stops them at once, and reopening a row that is still loading starts them again.
+    await summary.click();
+    await expect.poll(() => running("#ipv6-panel .card")).toBe(0);
+    await summary.click();
+    await expect.poll(() => running("#ipv6-panel .card")).toBeGreaterThan(0);
+    await summary.click();
+  } finally {
+    release.resolve();
+  }
+  await mainDone(page);
+  await expect(page.locator("#extra-count")).not.toHaveText(/检测中|等待/);
+  // Nothing keeps ticking on the main thread after the page has settled.
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length)).toBe(0);
+});
+
 test("rechecks the URL before adding Analytics", async ({ context, page }) => {
   const release = Promise.withResolvers();
   const followUp = Promise.withResolvers();

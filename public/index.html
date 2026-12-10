@@ -13,23 +13,23 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.c73e7fd26b.css" as="style">
-  <link rel="modulepreload" href="./assets/lib.a974876ee1.js">
-  <link rel="modulepreload" href="./assets/endpoints.1ff5ef30d2.js">
+  <link rel="preload" href="./assets/style.3dbc36c177.css" as="style">
+  <link rel="modulepreload" href="./assets/lib.20205fcd4a.js">
+  <link rel="modulepreload" href="./assets/endpoints.e2acb387d6.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <link rel="preconnect" href="https://ipwho.is" crossorigin>
   <script defer src="./assets/analytics.3b61e03a44.js"></script>
-  <script type="module" src="./assets/app.e203c9613c.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.c73e7fd26b.css"></noscript>
+  <script type="module" src="./assets/app.5772e1e926.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.3dbc36c177.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
     .booting body { overflow: hidden; }
     .booting body > :not(.boot) { visibility: hidden; }
     .booting .boot, .boot.out { display: flex; }
-    .boot { --a: #005d50; --l: #d8e2e5; --m: #4f626d; position: fixed; inset: 0; z-index: 100; flex-direction: column; align-items: center; justify-content: center; gap: .85rem; padding: 1.5rem; background: #f3f7f6; color: #172731; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; transition: opacity .35s ease, visibility .35s; }
+    .boot { --a: #005d50; --l: #d8e2e5; --m: #4f626d; position: fixed; inset: 0; z-index: 100; flex-direction: column; align-items: center; justify-content: center; gap: .85rem; padding: 1.5rem; background: #f3f7f6; color: #172731; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; transition: opacity .35s ease; }
     @media (prefers-color-scheme: dark) { .boot { --a: #3fc7a8; --l: #2a3a44; --m: #9db0b8; background: #0d161d; color: #e3edf0; } }
-    .boot.out { opacity: 0; visibility: hidden; pointer-events: none; }
+    .boot.out { opacity: 0; pointer-events: none; }
     .boot p { margin: 0; }
     .boot-mark { position: relative; display: grid; place-items: center; width: 8.5rem; height: 8.5rem; margin-bottom: .4rem; }
     .boot-ring { position: absolute; inset: 0; border: 2px solid var(--a); border-radius: 50%; opacity: 0; animation: boot-ping 2.4s cubic-bezier(.2, .6, .3, 1) infinite; }
@@ -84,6 +84,15 @@
     ].map((url) => {
       const started = performance.now();
       const elapsed = () => Math.round(performance.now() - started);
+      // 延迟优先取浏览器的 Resource Timing 记录：页面渲染时主线程忙，回调会晚执行，计时器会多算这段等待。
+      const networkMs = () => {
+        const entries = performance.getEntriesByName ? performance.getEntriesByName(url, "resource") : [];
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          const entry = entries[index];
+          if (entry.startTime >= started - 1 && entry.responseEnd > entry.startTime) return Math.round(entry.responseEnd - entry.startTime);
+        }
+        return elapsed();
+      };
       const controller = new AbortController();
       const timeoutMs = 10000;
       let aborted;
@@ -95,7 +104,7 @@
       const promise = fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal })
         .then(async (response) => {
           const body = response.ok ? await response.text() : "";
-          const ms = elapsed();
+          const ms = networkMs();
           return aborted || ms >= timeoutMs
             ? { error: aborted || "timeout", ms }
             : { ok: response.ok, status: response.status, body, ms };

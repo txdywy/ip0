@@ -157,7 +157,8 @@ h3 { font-size: 1rem; }
 .endpoint a { display: inline-block; padding-block: .3rem; }
 
 .progress { height: 4px; margin-top: .9rem; border-radius: 2px; background: var(--line); overflow: hidden; }
-.progress span { display: block; height: 100%; width: calc(var(--done, 0) * 100%); background: var(--accent); transition: width .3s ease-out, opacity .6s; }
+/* Scaled rather than resized, so the compositor animates it without a layout per frame. */
+.progress span { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform .3s ease-out, opacity .6s; }
 .progress[data-state="done"] span { opacity: .35; }
 .summary { min-height: 1.5em; margin: .55rem 0 1.6rem; color: var(--muted); font-size: .875rem; }
 .summary #summary:empty { display: none; }
@@ -179,6 +180,19 @@ h3 { font-size: 1rem; }
 @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes reveal { from { opacity: 0; transform: translateY(4px); } }
 @keyframes blink { 50% { opacity: 0; } }
+/* Loading animations run only where they can be seen. A closed <details> skips style updates for
+   its content (content-visibility: hidden), so an animation started there is never composited, ticks
+   on the main thread every frame and keeps going after its row has finished. The loading screen
+   hides the page with visibility: hidden, which leaves animations running as well. */
+.booting .card[data-busy]::before,
+.booting .address[data-state="loading"] .ip::after,
+.booting .status[data-state="loading"]::before,
+.panel:not([open]) .card[data-busy]::before,
+.panel:not([open]) .address[data-state="loading"] .ip::after,
+.panel:not([open]) .address[data-fresh] .ip,
+.panel:not([open]) .card .status[data-state="loading"]::before,
+.panel:not([open]) .card .retry[data-spinning] svg,
+.panel:not([open]) .geo[data-loading] [data-geo-text]::after { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
