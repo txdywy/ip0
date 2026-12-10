@@ -1157,17 +1157,20 @@ test("NDT7 keeps measured values when the run hits its time limit", async ({ con
 
 test("NDT7 worker returns results after explicit consent", async ({ context, page }) => {
   const hits = await useFixtures(context);
+  await context.addInitScript(() => {
+    const OriginalWorker = window.Worker;
+    window.Worker = class extends OriginalWorker {
+      constructor(url, ...args) {
+        super(url, ...args);
+        if (String(url).includes("ip0-worker-v6.js")) window.fixtureNdtWorker = this;
+      }
+    };
+  });
   await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
     contentType: "text/javascript",
-    body: `onmessage = () => {
-      postMessage({status:"正在选择 M-Lab 节点…"});
-      setTimeout(() => postMessage({status:"正在测试下载…"}), 550);
-      setTimeout(() => postMessage({sample:{direction:"download",mbps:12.3,elapsed:6}}), 900);
-      setTimeout(() => postMessage({status:"正在测试上传…"}), 1500);
-      setTimeout(() => postMessage({sample:{direction:"upload",mbps:7.1,elapsed:5}}), 1880);
-      setTimeout(() => postMessage({done:true, metrics:{download:15.5, upload:8}, uploadSource:"client", partial:false}), 2380);
-    };`,
+    body: `onmessage = ({ data }) => postMessage(data ?? {status:"正在选择 M-Lab 节点…"});`,
   }));
+  const send = data => page.evaluate(message => window.fixtureNdtWorker.postMessage(message), data);
   await open(page);
   await mainDone(page);
   const card = page.locator('[data-speed-engine="ndt7"]');
@@ -1182,17 +1185,22 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   const bar = card.getByRole("progressbar");
   await expect(card.locator('[data-speed-step="connect"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "0");
+  await send({ status: "正在测试下载…" });
   await expect(card.locator('[data-speed-step="download"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "33");
+  await send({ sample: { direction: "download", mbps: 12.3, elapsed: 6 } });
   await expect(card.locator("[data-speed-value=download]")).toHaveText("12.3");
   await expect(card.locator(".speed-sample-bubble")).toHaveText("12.3 Mbps");
   await expect(bar).toHaveAttribute("aria-valuenow", "53");
+  await send({ status: "正在测试上传…" });
   await expect(card.locator('[data-speed-step="upload"]')).toHaveAttribute("aria-current", "step");
   await expect(bar).toHaveAttribute("aria-valuenow", "67");
+  await send({ sample: { direction: "upload", mbps: 7.1, elapsed: 5 } });
   await expect(card.locator("[data-speed-value=upload]")).toHaveText("7.1");
   await expect(card.locator(".speed-sample-bubble")).toHaveText("7.1 Mbps");
   await expect(card.locator(".speed-sample-burst")).toHaveCount(1);
   await expect(bar).toHaveAttribute("aria-valuenow", "83");
+  await send({ done: true, metrics: { download: 15.5, upload: 8 }, uploadSource: "client", partial: false });
   await expect(card.locator("[data-speed-value=upload]")).toHaveText("8");
   await expect(bar).toHaveAttribute("aria-valuenow", "100");
   await expect(card.locator("[data-speed-upload-note]")).toBeVisible();
