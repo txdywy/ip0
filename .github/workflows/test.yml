@@ -31,4 +31,4 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npx playwright install --with-deps webkit
-      - run: npm run test:browser -- --browser webkit -g "validates both samples returned through the Cloudflare sandbox|shows a recovery action when the lazy speed module fails|only the two native speed cards remain|equal-speed samples keep a soft|slow diagnostic does not suppress|noncanonical homepage parameters stay outside"
+      - run: npm run test:browser -- --browser webkit -g "validates both samples returned through the Cloudflare sandbox|shows a recovery action when the lazy speed module fails|a stalled speed module or SDK can be retried in place|only the two native speed cards remain|equal-speed samples keep a soft|slow diagnostic does not suppress|noncanonical homepage parameters stay outside"

@@ -1,0 +1,1017 @@
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.1ff5ef30d2.js";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, retryableModule, speedOf } from "./lib.a974876ee1.js";
+import { createProbeRunner } from "./probe-runner.752b4d8f45.js";
+
+const timeoutMs = 10000;
+// Extra time a probe frame may take to load before its own fetch timer starts.
+const frameLoadMs = 5000;
+// Start the next endpoint when the current one has not answered by then.
+const hedgeMs = 2500;
+
+const refresh = document.querySelector("#refresh");
+const summary = document.querySelector("#summary");
+const summaryProgress = document.querySelector("#summary-progress");
+const progress = document.querySelector("#progress");
+const ipv6Count = document.querySelector("#ipv6-count");
+const extraCount = document.querySelector("#extra-count");
+const rowTemplate = document.querySelector("#address-row");
+const verdictList = document.querySelector("#verdict-lines");
+const glance = document.querySelector("#glance");
+const copyAll = document.querySelector("#copy-all");
+const copyReport = document.querySelector("#copy-report");
+const copyFeedback = document.querySelector("#copy-feedback");
+const enableWebrtc = document.querySelector("#enable-webrtc");
+
+function setStatus(element, text, state = "") {
+  element.textContent = text;
+  element.dataset.state = state;
+}
+
+const fetchOptions = {
+  cache: "no-store",
+  credentials: "omit",
+  redirect: "error",
+  referrerPolicy: "no-referrer",
+};
+
+// public/probe/ fetches IP-literal URLs and runs JSONP echoes in an opaque-origin sandbox, so
+// the main page's CSP never trusts a third-party script. The sandbox owns the network timing
+// and takes another sample only when this endpoint wins.
+async function requestFrame(url, signal) {
+  const iframe = document.createElement("iframe");
+  iframe.hidden = true;
+  iframe.title = "IP 探测";
+  iframe.sandbox = "allow-scripts";
+  iframe.referrerPolicy = "no-referrer";
+  iframe.src = "./probe/";
+  const errors = { timeout: "请求超时", network: "网络或跨域请求失败", blocked: "地址不在允许列表", format: "回显格式异常" };
+
+  function sampleFrame(signal, initial) {
+    return new Promise((resolve, reject) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      let timer;
+      let sent = false;
+
+      function finish(error, value) {
+        clearTimeout(timer);
+        window.removeEventListener("message", onMessage);
+        signal?.removeEventListener("abort", onAbort);
+        if (error) reject(error);
+        else resolve(value);
+      }
+      function onAbort() {
+        finish(signal.reason);
+      }
+      function sendProbe() {
+        if (sent) return;
+        sent = true;
+        clearTimeout(timer);
+        // Give the child time to report its own timeout and measured duration.
+        timer = setTimeout(() => finish(new Error("请求超时")), timeoutMs + 250);
+        iframe.contentWindow.postMessage({ type: "ip0-probe", id, url, timeout: timeoutMs, single: true }, "*");
+      }
+      function onMessage(event) {
+        if (event.source !== iframe.contentWindow || event.origin !== "null") return;
+        const data = event.data;
+        if (initial && data?.type === "ip0-probe-ready") sendProbe();
+        if (!sent || data?.type !== "ip0-probe-result" || data.id !== id || data.phase === "reused") return;
+        if (data.error) {
+          const elapsed = Number.isFinite(data.ms) ? `（${(data.ms / 1000).toFixed(1)} s）` : "";
+          finish(new Error(`${errors[data.error] ?? data.error}${elapsed}`));
+        } else {
+          finish(null, { data: data.body, ms: data.ms });
+        }
+      }
+
+      if (signal?.aborted) return onAbort();
+      window.addEventListener("message", onMessage);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (initial) {
+        timer = setTimeout(() => finish(new Error("探测页面加载超时")), frameLoadMs);
+        document.body.append(iframe);
+      } else {
+        sendProbe();
+      }
+    });
+  }
+
+  const dispose = () => iframe.remove();
+  try {
+    const first = await sampleFrame(signal, true);
+    return {
+      ...first,
+      dispose,
+      async repeat(signal) {
+        try {
+          return await sampleFrame(signal, false);
+        } finally {
+          dispose();
+        }
+      },
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+// STUN normally answers within a second; a blocked UDP path would otherwise hold
+// the row until ICE gathering gives up.
+const stunTimeoutMs = 5000;
+
+// Gather server-reflexive candidates: the public address a STUN server saw over UDP.
+// Returns as soon as an address of the wanted family arrives.
+function requestStun(url, signal, family) {
+  return new Promise((resolve, reject) => {
+    let connection;
+    try {
+      connection = new RTCPeerConnection({ iceServers: [{ urls: url }] });
+    } catch {
+      reject(new Error("浏览器不支持或禁用了 WebRTC"));
+      return;
+    }
+    const addresses = new Set();
+    let done = false;
+    let timer;
+    function finish(error) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      connection.close();
+      if (error) reject(error);
+      else resolve([...addresses]);
+    }
+    function onAbort() {
+      finish(signal.reason);
+    }
+    connection.addEventListener("icecandidate", ({ candidate }) => {
+      if (!candidate) return finish();
+      // RTCIceCandidate.type and .address arrived in Firefox 126 and Safari 14.1; older browsers
+      // only give the SDP line "candidate:<foundation> <component> <protocol> <priority> <address> <port> typ <type> …".
+      const fields = String(candidate.candidate ?? "").split(" ");
+      const type = candidate.type ?? fields[fields.indexOf("typ") + 1];
+      const address = candidate.address ?? fields[4];
+      if (type === "srflx" && address) {
+        addresses.add(address);
+        if (getAddress(address)?.family === family) finish();
+      }
+    });
+    connection.addEventListener("icegatheringstatechange", () => {
+      if (connection.iceGatheringState === "complete") finish();
+    });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => finish(), stunTimeoutMs);
+    void (async () => {
+      try {
+        connection.createDataChannel("ip0");
+        await connection.setLocalDescription(await connection.createOffer());
+      } catch {
+        finish(new Error("WebRTC 无法建立连接"));
+      }
+    })();
+  });
+}
+
+const requesters = {
+  async json(url, signal) {
+    const response = await fetch(url, { ...fetchOptions, signal });
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status}`);
+      error.status = response.status;
+      error.retryAfter = response.headers.get("retry-after");
+      throw error;
+    }
+    return response.json();
+  },
+  async text(url, signal) {
+    const response = await fetch(url, { ...fetchOptions, signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  },
+  async bytes(url, signal) {
+    const response = await fetch(url, { ...fetchOptions, signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+};
+
+const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
+
+// STUN URLs cannot be opened in a tab, so they are shown without a link.
+function setSource(source, provider) {
+  const label = hostOf(provider);
+  if (!/^https?:/.test(provider.url)) {
+    source.textContent = label;
+    return;
+  }
+  const link = source.firstElementChild ?? document.createElement("a");
+  link.href = provider.url;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  link.textContent = label;
+  if (!link.parentNode) source.replaceChildren(link);
+}
+
+// One request with its own timeout. `signal` cancels it early when another endpoint won.
+// The inline script in index.html sends the first request of each row as soon as the
+// HTML arrives (window.ip0Early: url → { started, promise }). The first run takes those
+// answers instead of waiting for this module to load; later runs fetch afresh.
+const early = window.ip0Early instanceof Map ? window.ip0Early : new Map();
+function takeEarly(provider) {
+  if (!["json", "text", undefined].includes(provider.request)) return null;
+  const entry = early.get(provider.url);
+  early.delete(provider.url);
+  return entry ?? null;
+}
+
+async function useEarly(provider, { promise, abort }, signal) {
+  const onAbort = () => abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  try {
+    const outcome = await promise;
+    if (signal?.aborted || outcome.error === "cancelled") throw new Error("已取消");
+    if (outcome.error === "timeout") throw new Error("请求超时");
+    if (outcome.error) throw new Error(`网络或跨域请求失败（${(outcome.ms / 1000).toFixed(1)} s）`);
+    if (!outcome.ok) throw new Error(`HTTP ${outcome.status}`);
+    let data;
+    try {
+      data = provider.request === "text" ? outcome.body : JSON.parse(outcome.body);
+    } catch {
+      throw new Error("回显格式异常");
+    }
+    return { data, ms: outcome.ms };
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function request(provider, signal) {
+  if (signal?.aborted) throw signal.reason;
+  const prefetched = takeEarly(provider);
+  if (prefetched) return useEarly(provider, prefetched, signal);
+  if (provider.request === "frame" || provider.request === "jsonp") return requestFrame(provider.url, signal);
+  if (provider.request === "stun") {
+    const started = performance.now();
+    const data = await requestStun(provider.url, signal, provider.stack);
+    return { data, ms: Math.round(performance.now() - started) };
+  }
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, timeoutMs);
+  const started = performance.now();
+  try {
+    const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
+    return { data, ms: Math.round(performance.now() - started) };
+  } catch (error) {
+    if (signal?.aborted) throw new Error("已取消");
+    if (controller.signal.aborted) throw new Error("请求超时");
+    // Elapsed time tells a quick refusal or reset apart from a connection that hangs.
+    if (error instanceof TypeError) throw new Error(`网络或跨域请求失败（${((performance.now() - started) / 1000).toFixed(1)} s）`);
+    if (error instanceof SyntaxError) throw new Error("回显格式异常");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+function readAddress(provider, data) {
+  const { ip, details, extra } = provider.read(data);
+  const address = getAddress(ip);
+  if (!address) throw new Error("无有效 IP");
+  return { ...address, details: cleanParts(details), extra: cleanParts(extra) };
+}
+
+async function fetchAddress(provider, signal) {
+  const { data, ms, repeat, dispose } = await request(provider, signal);
+  try {
+    return { ...readAddress(provider, data), latency: ms, repeat, dispose };
+  } catch (error) {
+    dispose?.();
+    throw error;
+  }
+}
+
+async function measureAgain(provider, result, signal) {
+  if (provider.request === "stun" || provider.quota) {
+    result.dispose?.();
+    return { state: "skipped" };
+  }
+  try {
+    const { data, ms } = await (result.repeat ? result.repeat(signal) : request(provider, signal));
+    const next = readAddress(provider, data);
+    if (next.ip !== result.ip || next.family !== result.family) return { state: "changed" };
+    return { state: "matched", ms };
+  } catch {
+    return { state: "failed" };
+  }
+}
+
+// Keep lookups in this page's memory and remove keys written by older releases.
+const geoTtlMs = 24 * 60 * 60 * 1000;
+const geoCacheLimit = 64;
+const geoCache = new Map();
+const pendingGeo = new Map();
+const geoCooldown = new Map();
+
+function clearLegacyGeoStorage() {
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith("ip0:geo:")) localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage is unavailable.
+  }
+}
+
+async function fetchGeo(ip) {
+  for (const provider of geoProviders) {
+    if (geoCooldown.get(provider.host) > Date.now()) continue;
+    try {
+      const { data } = await request({ url: provider.url(ip) });
+      const { code, place, network } = provider.read(data);
+      const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
+      if (text) return { text, host: provider.host, flag: flagEmoji(code) };
+    } catch (error) {
+      if (error.status === 429 || (error.status === 403 && provider.host === "ipapi.is")) {
+        const now = Date.now();
+        const retryAfter = error.retryAfter?.trim();
+        const retryAt = retryAfter && /^\d+$/.test(retryAfter)
+          ? now + Number(retryAfter) * 1000
+          : Date.parse(retryAfter);
+        const fallback = provider.host === "ipapi.is"
+          ? error.status === 403 ? now + geoTtlMs : (Math.floor(now / geoTtlMs) + 1) * geoTtlMs
+          : now + 60 * 60 * 1000;
+        geoCooldown.set(provider.host, retryAt > now ? retryAt : fallback);
+      }
+    }
+  }
+  return null;
+}
+
+async function lookupGeo(ip) {
+  const now = Date.now();
+  for (const [key, entry] of geoCache) {
+    if (entry.expiresAt <= now) geoCache.delete(key);
+  }
+  const stored = geoCache.get(ip);
+  if (stored) return stored.info;
+  if (!pendingGeo.has(ip)) {
+    const lookup = fetchGeo(ip).then((info) => {
+      if (info) {
+        if (geoCache.size >= geoCacheLimit) geoCache.delete(geoCache.keys().next().value);
+        geoCache.set(ip, { info, expiresAt: Date.now() + geoTtlMs });
+      }
+      return info;
+    }).finally(() => pendingGeo.delete(ip));
+    pendingGeo.set(ip, lookup);
+  }
+  return pendingGeo.get(ip);
+}
+
+async function showGeo(probe) {
+  const { row, result, geoFromProbe } = probe;
+  const geo = row.querySelector("[data-geo]");
+  const text = row.querySelector("[data-geo-text]");
+  const source = row.querySelector("[data-geo-source]");
+  const flag = row.querySelector("[data-flag]");
+  geo.hidden = false;
+  // Private and special-purpose ranges have no meaningful location to look up.
+  const reserved = reservedLabel(result);
+  if (reserved) {
+    flag.textContent = "";
+    text.textContent = reserved;
+    source.textContent = "";
+    probe.geo = { text: reserved, flag: "" };
+    renderGlance();
+    return;
+  }
+  if (geoFromProbe && result.details.length) {
+    // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
+    const country = result.details[0].split(/\s+/)[0];
+    const code = countryCode(country);
+    flag.textContent = flagEmoji(code);
+    text.textContent = result.details.join(" · ");
+    source.textContent = geoFromProbe;
+    probe.geo = { text: text.textContent, flag: flag.textContent };
+    renderGlance();
+    return;
+  }
+  geo.dataset.loading = "";
+  flag.textContent = "";
+  text.textContent = "正在查询归属地";
+  source.textContent = "";
+  const info = await lookupGeo(result.ip.split("/")[0]);
+  if (probe.result !== result) return;
+  delete geo.dataset.loading;
+  flag.textContent = info?.flag ?? "";
+  text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
+  source.textContent = info?.host ?? "";
+  probe.geo = info;
+  renderGlance();
+}
+
+function showNotes(probe) {
+  const details = probe.row.querySelector("[data-details]");
+  const notes = [...(probe.result?.extra ?? []), ...probe.notes, ...probe.compareNotes];
+  details.textContent = notes.join("；");
+  details.hidden = notes.length === 0;
+}
+
+const sampleDescriptions = {
+  pending: "正在复测",
+  skipped: "此端点只测一次",
+  failed: "复测失败",
+  changed: "复测返回的地址已变化",
+  matched: "复测回显与首次一致",
+};
+
+function setLatency(element, first, sample = { state: "pending" }) {
+  element.hidden = first === undefined;
+  if (first === undefined) return;
+  const value = element.querySelector("[data-latency-value]");
+  const extra = element.querySelector("[data-latency-first]");
+  const matched = sample.state === "matched";
+  value.textContent = matched ? `复测 ${sample.ms} ms` : `首次 ${first} ms`;
+  extra.textContent = matched ? `首次 ${first} ms` : "";
+  element.dataset.speed = sample.state === "pending" ? "pending" : speedOf(matched ? sample.ms : first, matched);
+  element.title = `${sampleDescriptions[sample.state]}。首次请求 ${first} ms`;
+}
+
+let finished = 0;
+function markFinished() {
+  finished += 1;
+  progress.style.setProperty("--done", finished / mainRows.length);
+  summaryProgress.textContent = ` · 已完成 ${finished} / ${mainRows.length}`;
+}
+
+function fallbackNotes(outcome, providers) {
+  const notes = [];
+  for (let index = 0; index < outcome.index; index += 1) {
+    const reason = outcome.failures.get(index)?.message ?? "备用结果返回时仍未完成";
+    notes.push(`${hostOf(providers[index])}：${reason}`);
+  }
+  if (notes.length) notes.push(`已改用 ${hostOf(outcome.provider)}`);
+  // Only worth saying when a domain-based primary fell back to an IP literal.
+  if (outcome.provider.literal && !providers[0].literal) notes.push("经 IP 地址访问，不受按域名分流的规则影响");
+  if (!outcome.provider.literal && providers[0].literal) notes.push("按 IP 地址探测失败，改经域名访问，可能命中不同的分流规则");
+  return notes;
+}
+
+let activeProbes = 0;
+
+// One timer refreshes every running row's elapsed time; per-row 100 ms timers caused
+// hundreds of style recalculations on slow phones.
+const tickers = new Set();
+let tickTimer = null;
+function startTicker(tick) {
+  tickers.add(tick);
+  tick();
+  tickTimer ??= setInterval(() => tickers.forEach((each) => each()), 250);
+}
+function stopTicker(tick) {
+  tickers.delete(tick);
+  if (!tickers.size && tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
+async function testProbe(probe, race, round, onDone) {
+  const { row, group, providers } = probe;
+  const card = row.closest(".card");
+  const status = row.querySelector("[data-status]");
+  const latency = row.querySelector("[data-latency]");
+  const source = row.querySelector("[data-source]");
+  const readout = row.querySelector("[data-ip]");
+  const geo = row.querySelector("[data-geo]");
+  const copy = row.querySelector("[data-copy]");
+  resetCopy(copy, row.querySelector(".copy-address"));
+  probe.sampling?.abort();
+  const sampling = new AbortController();
+  probe.sampling = sampling;
+  activeProbes += 1;
+  probe.round = round;
+  probe.result = null;
+  probe.geo = null;
+  probe.provider = null;
+  probe.notes = [];
+  probe.compareNotes = [];
+  showNotes(probe);
+  row.dataset.state = "loading";
+  renderVerdict();
+  card.dataset.busy = "";
+  readout.textContent = "";
+  geo.hidden = true;
+  delete geo.dataset.loading;
+  copy.disabled = true;
+  setLatency(latency);
+
+  const started = performance.now();
+  let label = "";
+  const tick = () => {
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    setStatus(status, `${label}检测中 ${seconds} s`, "loading");
+  };
+  startTicker(tick);
+  let measurement;
+
+  try {
+    const outcome = await race(probe, (index, provider) => {
+      setSource(source, provider);
+      label = index ? `备用 ${index}/${providers.length - 1} · ` : "";
+      tick();
+    });
+    stopTicker(tick);
+    const kind = group === "google" ? "网段" : " IP";
+
+    if (!outcome.result) {
+      row.dataset.state = "error";
+      readout.textContent = "—";
+      if (group === "webrtc") {
+        setStatus(status, "未验证", "error");
+      } else if (group === "aws" && probe.family === "IPv6" && outcome.failures.get(0)?.family === "IPv4") {
+        setStatus(status, "IPv6 未验证");
+      } else {
+        setStatus(status, `未测到${kind}`, "error");
+      }
+      probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index)?.message ?? "未响应"}）`);
+      showNotes(probe);
+      renderVerdict();
+      return false;
+    }
+
+    const { result, provider, index } = outcome;
+    probe.result = result;
+    probe.geoFromProbe = provider.geo ? hostOf(provider) : "";
+    setSource(source, provider);
+    probe.provider = provider;
+    row.dataset.state = "success";
+    row.dataset.fresh = "";
+    setTimeout(() => delete row.dataset.fresh, 400);
+    readout.textContent = result.ip;
+    setStatus(status, index ? `备用端点取得${kind}` : `已取得${kind}`, "success");
+    copy.disabled = false;
+    probe.notes = fallbackNotes(outcome, providers);
+    showNotes(probe);
+    renderVerdict();
+    setLatency(latency, result.latency);
+    void showGeo(probe);
+    measurement = measureAgain(provider, result, sampling.signal).then((sample) => {
+      if (probe.result === result) setLatency(latency, result.latency, sample);
+    });
+    return true;
+  } finally {
+    stopTicker(tick);
+    if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
+    void Promise.resolve(measurement).finally(() => {
+      if (probe.sampling === sampling) probe.sampling = null;
+      activeProbes -= 1;
+      if (activeProbes === 0) document.dispatchEvent(new Event("ip0:measurements-done"));
+    });
+    onDone();
+  }
+}
+
+// Google only reveals a subnet, so say which full address from the other columns it covers.
+function compareGoogle(probes) {
+  for (const google of probes.filter((probe) => probe.group === "google" && probe.result)) {
+    const peers = probes.filter((probe) => ["domestic", "overseas"].includes(probe.group) && probe.family === google.family && probe.result);
+    const matches = peers.filter((peer) => contains(google.result, peer.result));
+    if (matches.length) {
+      google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
+    } else if (peers.length) {
+      google.compareNotes = [`${peers.map((peer) => groups[peer.group]).join("、")}出口${peers.length > 1 ? "均" : ""}不在此网段`];
+    } else {
+      google.compareNotes = [];
+    }
+    showNotes(google);
+  }
+}
+
+function tally(rows) {
+  const received = rows.filter((probe) => probe.result).length;
+  const state = received === rows.length ? "success" : received ? "partial" : "error";
+  return { text: `${received} / ${rows.length}`, state };
+}
+
+function updateMainSummary(prefix) {
+  const ipv4 = tally(mainRows.filter((probe) => probe.family === "IPv4"));
+  const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
+  summary.textContent = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text}`;
+}
+
+const runningPanels = new Set();
+const retryingCards = new Set();
+const retryButtons = [];
+let currentRound = 0;
+let extraRoundRequested = 0;
+let webrtcEnabled = false;
+let webrtcPending = false;
+const visibleExtraRows = () => extraRows.filter(({ group }) => webrtcEnabled || group !== "webrtc");
+
+const panelFor = (card) => card.closest("#extra-panel") ? "extra" : "main";
+function panelBusy(panel) {
+  return runningPanels.has(panel) || [...retryingCards].some((card) => panelFor(card) === panel);
+}
+
+// Disabling the focused button drops keyboard focus to <body>; give it back once the button
+// is usable again, unless the person has moved on in the meantime.
+function setDisabled(button, disabled) {
+  if (disabled && !button.disabled && document.activeElement === button) button.dataset.refocus = "";
+  button.disabled = disabled;
+  if (!disabled && button.dataset.refocus !== undefined) {
+    delete button.dataset.refocus;
+    if (!document.activeElement || document.activeElement === document.body) button.focus({ preventScroll: true });
+  }
+}
+
+function updateControls() {
+  setDisabled(refresh, panelBusy("main"));
+  for (const button of retryButtons) {
+    const card = button.closest(".card");
+    setDisabled(button, runningPanels.has(panelFor(card)) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled));
+  }
+  if (runningPanels.has("main") || [...retryingCards].some((card) => card.closest("#ipv6-panel"))) {
+    setStatus(ipv6Count, "检测中", "loading");
+  } else {
+    const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
+    setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
+  }
+  if (panelBusy("extra") || extraRoundRequested) {
+    setStatus(extraCount, "检测中", "loading");
+  } else {
+    const extra = tally(visibleExtraRows());
+    setStatus(extraCount, `${extra.text} 已取得`, extra.state);
+  }
+}
+
+function checkRows(rows, panel, round, onDone = () => {}) {
+  const starts = new Map([...early].map(([url, { started }]) => [url, started]));
+  const race = createProbeRunner(fetchAddress, hedgeMs, (provider) => {
+    const started = starts.get(provider.url);
+    return started === undefined ? 0 : performance.now() - started;
+  });
+  const checks = rows.map((probe) => testProbe(probe, race, round, () => {
+    if (panel === "main") compareGoogle(mainRows);
+    onDone();
+  }));
+  if (panel === "main") compareGoogle(mainRows);
+  return Promise.all(checks);
+}
+
+async function runMainChecks(round) {
+  runningPanels.add("main");
+  updateControls();
+  refresh.textContent = "检测中…";
+  finished = 0;
+  progress.style.setProperty("--done", 0);
+  progress.dataset.state = "running";
+  summary.textContent = "正在检测";
+  summaryProgress.textContent = ` · 已完成 0 / ${mainRows.length}`;
+  const started = performance.now();
+  try {
+    await checkRows(mainRows, "main", round, markFinished);
+    updateMainSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+  } finally {
+    summaryProgress.textContent = "";
+    progress.dataset.state = "done";
+    refresh.textContent = "重新检测";
+    runningPanels.delete("main");
+    updateControls();
+  }
+}
+
+function startQueuedExtra() {
+  if (panelBusy("extra")) return;
+  if (extraRoundRequested) {
+    const round = extraRoundRequested;
+    extraRoundRequested = 0;
+    webrtcPending = false;
+    void runExtraChecks(round);
+  } else if (webrtcPending) {
+    webrtcPending = false;
+    const card = document.getElementById("webrtc");
+    void retryCard(card, card.querySelector(".retry"));
+  }
+}
+
+async function runExtraChecks(round) {
+  runningPanels.add("extra");
+  updateControls();
+  try {
+    await checkRows(visibleExtraRows(), "extra", round);
+  } finally {
+    runningPanels.delete("extra");
+    startQueuedExtra();
+    updateControls();
+  }
+}
+
+function runChecks() {
+  if (panelBusy("main")) return;
+  const round = ++currentRound;
+  resetCopy(copyAll, copyReport);
+  extraRoundRequested = round;
+  void runMainChecks(round);
+  startQueuedExtra();
+}
+
+// Re-run only the rows inside one card.
+async function retryCard(card, button) {
+  const panel = panelFor(card);
+  if (runningPanels.has(panel) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled)) return;
+  const rows = addressRows.filter((probe) => card.contains(probe.row));
+  resetCopy(copyAll, copyReport);
+  retryingCards.add(card);
+  if (panel === "main") {
+    summary.textContent = "正在重新检测…";
+  }
+  button.dataset.spinning = "";
+  updateControls();
+  try {
+    await checkRows(rows, panel, currentRound);
+  } finally {
+    delete button.dataset.spinning;
+    retryingCards.delete(card);
+    startQueuedExtra();
+    if (panel === "main" && !panelBusy("main")) {
+      updateMainSummary("重新检测完成");
+    }
+    updateControls();
+  }
+}
+
+function resetCopy(button, field) {
+  button.copyRequest = null;
+  clearTimeout(button.resetTimer);
+  if (button.dataset.label) button.textContent = button.dataset.label;
+  field.hidden = true;
+  field.value = "";
+}
+
+async function copyText(button, text, field) {
+  button.dataset.label ??= button.textContent;
+  resetCopy(button, field);
+  const request = Symbol();
+  button.copyRequest = request;
+  copyFeedback.textContent = "";
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    if (button.copyRequest !== request) return;
+    button.textContent = "请手动复制";
+    copyFeedback.textContent = "无法访问剪贴板，已选中文本，请手动复制。";
+    field.value = text;
+    field.hidden = false;
+    field.focus();
+    field.select();
+    return;
+  }
+  if (button.copyRequest !== request) return;
+  button.textContent = "已复制";
+  copyFeedback.textContent = "已复制到剪贴板。";
+  button.resetTimer = setTimeout(() => (button.textContent = button.dataset.label), 1600);
+}
+
+const glanceGroups = ["domestic", "overseas", "google"];
+const glanceItems = new Map();
+
+function renderVerdict() {
+  const rowsFor = (family) => Object.fromEntries(addressRows
+    .filter((probe) => probe.family === family)
+    .map((probe) => [probe.group, {
+      state: probe.round === currentRound ? probe.row.dataset.state : "idle",
+      result: probe.round === currentRound ? probe.result : null,
+      literalHost: probe.provider?.literal ? hostOf(probe.provider) : "",
+    }]));
+  const lines = diagnose(rowsFor("IPv4"), rowsFor("IPv6"));
+  // The list is a polite live region: touch only the lines that changed, so a screen reader
+  // announces each new finding once instead of re-reading the whole diagnosis.
+  const items = verdictList.children;
+  lines.forEach(({ tone, text }, index) => {
+    let item = items[index];
+    if (!item) {
+      item = document.createElement("li");
+      verdictList.append(item);
+    }
+    if (item.dataset.tone !== tone) item.dataset.tone = tone;
+    if (item.textContent !== text) item.textContent = text;
+  });
+  while (items.length > lines.length) items[items.length - 1].remove();
+  renderGlance();
+}
+
+function renderGlance() {
+  for (const group of glanceGroups) {
+    const probe = mainRows.find((row) => row.group === group && row.family === "IPv4");
+    if (!glanceItems.has(group)) {
+      const link = document.createElement("a");
+      link.className = "glance-item";
+      link.href = `#${group}`;
+      const flag = document.createElement("span");
+      flag.className = "flag";
+      flag.setAttribute("aria-hidden", "true");
+      const name = document.createElement("span");
+      name.className = "glance-name";
+      name.textContent = groups[group];
+      const ip = document.createElement("span");
+      ip.className = "glance-ip";
+      link.append(flag, name, ip);
+      glance.append(link);
+      glanceItems.set(group, { link, flag, ip });
+    }
+    const { link, flag, ip } = glanceItems.get(group);
+    link.dataset.state = probe.row.dataset.state ?? "loading";
+    flag.textContent = probe.geo?.flag ?? "";
+    ip.textContent = probe.result?.ip ?? (probe.row.dataset.state === "error" ? "未测到" : "检测中…");
+  }
+}
+
+// A plain-text report of every row, for sharing when asking for help.
+function reportText() {
+  const lines = [`ip0 出口 IP 检测 · ${new Date().toLocaleString("zh-CN", { hour12: false })}`];
+  if (panelBusy("main") || panelBusy("extra")) lines.push("检测仍在进行，以下是当前结果。");
+  const sections = [
+    ["IPv4", mainRows.filter((probe) => probe.family === "IPv4")],
+    ["IPv6", mainRows.filter((probe) => probe.family === "IPv6")],
+    ["更多检测", extraRows],
+  ];
+  for (const [title, rows] of sections) {
+    lines.push("", `【${title}】`);
+    for (const probe of rows) {
+      const name = `${groups[probe.group]}${title === "更多检测" ? ` ${probe.family}` : ""}`;
+      if (probe.group === "webrtc" && !webrtcEnabled) {
+        lines.push(`${name}：未启用`);
+        continue;
+      }
+      if (probe.round !== currentRound) {
+        lines.push(`${name}：本轮等待检测`);
+        continue;
+      }
+      if (!probe.result) {
+        const status = probe.row.dataset.state === "loading" ? "检测中" : probe.row.querySelector("[data-status]").textContent;
+        lines.push(`${name}：${status}`);
+      } else {
+        const geo = probe.geo ? ` ${probe.geo.flag ? probe.geo.flag + " " : ""}${probe.geo.text}` : "";
+        const latency = ["[data-latency-value]", "[data-latency-first]"]
+          .map((selector) => probe.row.querySelector(selector).textContent).filter(Boolean).join("，");
+        lines.push(`${name}：${probe.result.ip}${geo}（${hostOf(probe.provider)}${latency ? `，${latency}` : ""}）`);
+      }
+      const notes = probe.row.querySelector("[data-details]").textContent;
+      if (notes) lines.push(`  ${notes}`);
+    }
+  }
+  const verdict = [...verdictList.children].map((item) => `· ${item.textContent}`);
+  if (verdict.length) lines.push("", "【诊断】", ...verdict);
+  lines.push("", location.origin + "/");
+  return lines.join("\n");
+}
+
+const retryIcon = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.6 2.4v3.1h-3.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function addRetryButton(card) {
+  if (card.querySelector(".retry")) return;
+  const heading = card.querySelector("h3");
+  const head = document.createElement("div");
+  head.className = "card-head";
+  heading.replaceWith(head);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "retry";
+  button.title = "重新检测此项";
+  button.setAttribute("aria-label", `重新检测${heading.textContent}${card.closest("#ipv6-panel") ? " IPv6" : ""}`);
+  button.innerHTML = retryIcon;
+  button.addEventListener("click", () => retryCard(card, button));
+  head.append(heading, button);
+  retryButtons.push(button);
+}
+
+function addAddressRow(group, family, providers) {
+  const card = document.getElementById(extraGroups.includes(group) || family === "IPv4" ? group : `${group}-v6`);
+  const row = rowTemplate.content.firstElementChild.cloneNode(true);
+  row.querySelector("[data-family]").textContent = family;
+  const button = row.querySelector("[data-copy]");
+  button.setAttribute("aria-label", `复制${groups[group]} ${family}`);
+  const readout = row.querySelector("[data-ip]");
+  const field = row.querySelector(".copy-address");
+  field.setAttribute("aria-label", `${groups[group]} ${family} 手动复制`);
+  button.addEventListener("click", () => {
+    void copyText(button, readout.textContent, field);
+  });
+  card.querySelector("[data-slot]").append(row);
+  addRetryButton(card);
+  return { row, group, family, providers };
+}
+
+const addressRows = Object.entries(probes).flatMap(([group, families]) =>
+  Object.entries(families).map(([family, providers]) => addAddressRow(group, family, providers)),
+);
+const mainRows = addressRows.filter((probe) => !extraGroups.includes(probe.group));
+const extraRows = addressRows.filter((probe) => extraGroups.includes(probe.group));
+
+renderVerdict();
+glance.hidden = false;
+copyAll.addEventListener("click", () => {
+  void copyText(copyAll, reportText(), copyReport);
+});
+clearLegacyGeoStorage();
+// Apple and Android draw flag emoji natively; elsewhere (mostly Windows) the 78 KB
+// Twemoji flag font is enabled. A flag drawn in colour has strongly red pixels for 🇨🇳.
+function needsFlagFont() {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 20;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.font = "16px sans-serif";
+    context.textBaseline = "top";
+    context.fillText("\u{1F1E8}\u{1F1F3}", 0, 0);
+    const pixels = context.getImageData(0, 0, 20, 20).data;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if (pixels[index] > 180 && pixels[index + 1] < 90 && pixels[index + 2] < 90) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+if (needsFlagFont()) document.documentElement.classList.add("flag-font");
+
+enableWebrtc.addEventListener("click", () => {
+  webrtcEnabled = true;
+  // Hiding the focused button would drop focus to <body>; continue from the card heading.
+  if (document.activeElement === enableWebrtc) {
+    const heading = document.querySelector("#webrtc-title");
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+  enableWebrtc.hidden = true;
+  webrtcPending = true;
+  startQueuedExtra();
+}, { once: true });
+// Fetch the controls only after someone opens a card. Starting a test is
+// still a separate action; a retry only recovers the controls.
+const loadSpeed = retryableModule((suffix) => import("./speed.67e5487c2e.js" + suffix));
+const speedCards = [...document.querySelectorAll("[data-speed-engine]")].map((card) => {
+  const status = card.querySelector("[data-speed-status]");
+  return { card, status, readyText: status.textContent, retry: card.querySelector("[data-speed-retry]") };
+});
+let speedState = "idle";
+async function prepareSpeed() {
+  if (speedState === "ready" || speedState === "loading") return;
+  speedState = "loading";
+  for (const { status, retry } of speedCards) {
+    status.textContent = "正在加载测速组件…";
+    retry.setAttribute("aria-disabled", "true");
+  }
+  let failure;
+  try {
+    (await loadSpeed()).initSpeed();
+    speedState = "ready";
+  } catch (error) {
+    failure = error;
+    speedState = "failed";
+  }
+  for (const { card, status, readyText, retry } of speedCards) {
+    retry.removeAttribute("aria-disabled");
+    if (failure) {
+      status.textContent = failure.name === "TimeoutError"
+        ? "测速组件加载超时。可以在此重试。"
+        : "测速组件未能加载。可以在此重试。";
+      retry.hidden = false;
+    } else {
+      status.textContent = readyText;
+      if (document.activeElement === retry && card.open) card.querySelector("[data-speed-start]").focus({ preventScroll: true });
+      retry.hidden = true;
+    }
+  }
+}
+for (const { card, retry } of speedCards) {
+  retry.addEventListener("click", prepareSpeed);
+  card.addEventListener("toggle", () => {
+    if (card.open && speedState === "idle") void prepareSpeed();
+  });
+}
+refresh.addEventListener("click", runChecks);
+runChecks();
+// The inline loading script attaches style.css. If something blocked that script, attach it here.
+const preloadedStyle = document.querySelector('link[rel="preload"][as="style"]');
+if (preloadedStyle && !document.querySelector(`link[rel="stylesheet"][href="${preloadedStyle.href}"]`)) {
+  const sheet = document.createElement("link");
+  sheet.rel = "stylesheet";
+  sheet.href = preloadedStyle.href;
+  document.head.append(sheet);
+}
+document.dispatchEvent(new Event("ip0:ready"));
+
+// Once the checks finish, keep a copy of the page so the next visit paints without waiting for the network.
+// Registering after the checks keeps the extra downloads out of the measured latencies.
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  document.addEventListener("ip0:measurements-done", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  }, { once: true });
+}

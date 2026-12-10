@@ -1056,25 +1056,73 @@ test("Cloudflare uses bounded SDK config, no result reporting, and stop prevents
 });
 
 test("shows a recovery action when the lazy speed module fails", async ({ context, page }) => {
-  await useFixtures(context);
+  const hits = await useFixtures(context);
   let requests = 0;
-  await context.route("**/assets/speed.*.js", route => {
+  await context.route(url => /\/assets\/speed\.[0-9a-f]{10}\.js$/.test(url.pathname), route => {
     requests++;
     return requests === 1 ? route.fulfill({ status: 503, body: "load failed" }) : route.fallback();
   });
   await open(page);
   await mainDone(page);
+  await page.evaluate(() => { window.fixtureDoc = true; });
   const card = page.locator('[data-speed-engine="cloudflare"]');
   await card.locator("summary").click();
   await expect(card.locator("[data-speed-status]")).toContainText("测速组件未能加载");
   await expect(card.locator("[data-speed-start]")).toBeDisabled();
-  await Promise.all([
-    page.waitForEvent("domcontentloaded"),
-    card.getByRole("button", { name: "重新加载页面" }).click(),
-  ]);
-  if (!await card.evaluate(element => element.open)) await card.locator("summary").click();
+  await card.getByRole("button", { name: "重试加载测速" }).click();
   await expect(card.locator("[data-speed-start]")).toBeEnabled();
-  await expect(card.locator("[data-speed-reload]")).toBeHidden();
+  await expect(card.locator("[data-speed-retry]")).toBeHidden();
+  expect(await page.evaluate(() => window.fixtureDoc)).toBe(true);
+  expect(requests).toBe(2);
+  expect(hits("speed.cloudflare.com/__down")).toBe(0);
+});
+
+test("a stalled speed module or SDK can be retried in place without starting late imports", async ({ context, page }) => {
+  test.setTimeout(45000);
+  const hits = await useFixtures(context);
+  let controls = 0;
+  let sdk = 0;
+  const releaseControls = Promise.withResolvers();
+  const releaseSdk = Promise.withResolvers();
+  await context.route(url => /\/assets\/speed\.[0-9a-f]{10}\.js$/.test(url.pathname), async route => {
+    if (++controls === 1) await releaseControls.promise;
+    await route.fallback();
+  });
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js*", async route => {
+    if (++sdk === 1) await releaseSdk.promise;
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: fakeCloudflare({ download: 80e6, upload: 20e6, latency: 9, jitter: 1 }, [])
+        .replace("play() {", "play() { window.fixturePlays = (window.fixturePlays || 0) + 1;"),
+    });
+  });
+  try {
+    await open(page);
+    const card = page.locator('[data-speed-engine="cloudflare"]');
+    await card.locator("summary").click();
+    const start = card.locator("[data-speed-start]");
+    const status = card.locator("[data-speed-status]");
+    await expect(status).toContainText("测速组件加载超时", { timeout: 12000 });
+    await expect(start).toBeDisabled();
+    await card.locator("[data-speed-retry]").click();
+    await expect(start).toBeEnabled();
+    expect(hits("speed.cloudflare.com/__down")).toBe(0);
+    releaseControls.resolve();
+    await start.click();
+    await expect(status).toContainText("测速引擎加载超时", { timeout: 12000 });
+    await expect(start).toBeEnabled();
+    await start.click();
+    await page.waitForFunction(() => window.fixturePlays === 1);
+    releaseSdk.resolve();
+    await page.evaluate(() => window.fixtureSpeed.finish());
+    await expect(status).toContainText("测试完成");
+    expect(controls).toBe(2);
+    expect(sdk).toBe(2);
+    expect(await page.evaluate(() => window.fixturePlays)).toBe(1);
+  } finally {
+    releaseControls.resolve();
+    releaseSdk.resolve();
+  }
 });
 
 test("NDT7 keeps measured values when the run hits its time limit", async ({ context, page }) => {
