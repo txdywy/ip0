@@ -293,3 +293,28 @@ export function diagnose(rows, ipv6 = {}) {
   }
   return lines;
 }
+
+// Dynamic imports cannot be aborted. Bound the wait, but let only the winning
+// import provide a module. A new URL avoids the browser's failed module cache.
+export function retryableModule(importModule, timeoutMs = 8000) {
+  let current;
+  let failures = 0;
+  return () => {
+    if (current) return current;
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("Module load timed out");
+        error.name = "TimeoutError";
+        reject(error);
+      }, timeoutMs);
+    });
+    const imported = Promise.resolve().then(() => importModule(failures ? "?retry=" + failures : ""));
+    current = Promise.race([imported, deadline]).catch((error) => {
+      failures += 1;
+      current = undefined;
+      throw error;
+    }).finally(() => clearTimeout(timer));
+    return current;
+  };
+}

@@ -8,7 +8,7 @@ let refreshTail = Promise.resolve();
 function resourceHash(url) {
   if (url.origin !== self.location.origin || !/\.(?:js|css)$/.test(url.pathname)) return null;
   const fingerprint = url.pathname.match(/\.([a-f0-9]{10,64})\.(?:js|css)$/)?.[1];
-  if (fingerprint && !url.search) return fingerprint;
+  if (fingerprint && (!url.search || /^\?retry=[1-9]\d*$/.test(url.search))) return fingerprint;
   // Deployed pages can outlive their Service Worker. Support their old query-based URLs.
   return url.search.match(/^\?v=([a-f0-9]{10,64})$/)?.[1] ?? null;
 }

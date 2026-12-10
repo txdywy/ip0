@@ -1,5 +1,5 @@
 import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
-import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, speedOf } from "./lib.js";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, retryableModule, speedOf } from "./lib.js";
 import { createProbeRunner } from "./probe-runner.js";
 
 const timeoutMs = 10000;
@@ -953,22 +953,47 @@ enableWebrtc.addEventListener("click", () => {
   webrtcPending = true;
   startQueuedExtra();
 }, { once: true });
-// The speed test module loads the first time someone opens a speed card, so the many
-// visitors who never run one do not download or execute it. Its start buttons stay
-// disabled in the HTML until it has loaded. A fresh document resets the
-// browser's module map after a failed import, unlike reopening a card.
-let speedModule = null;
-const speedCards = [...document.querySelectorAll("[data-speed-engine]")];
-for (const card of speedCards) {
-  card.querySelector("[data-speed-reload]").addEventListener("click", () => location.reload());
+// Fetch the controls only after someone opens a card. Starting a test is
+// still a separate action; a retry only recovers the controls.
+const loadSpeed = retryableModule((suffix) => import("./speed.js" + suffix));
+const speedCards = [...document.querySelectorAll("[data-speed-engine]")].map((card) => {
+  const status = card.querySelector("[data-speed-status]");
+  return { card, status, readyText: status.textContent, retry: card.querySelector("[data-speed-retry]") };
+});
+let speedState = "idle";
+async function prepareSpeed() {
+  if (speedState === "ready" || speedState === "loading") return;
+  speedState = "loading";
+  for (const { status, retry } of speedCards) {
+    status.textContent = "正在加载测速组件…";
+    retry.setAttribute("aria-disabled", "true");
+  }
+  let failure;
+  try {
+    (await loadSpeed()).initSpeed();
+    speedState = "ready";
+  } catch (error) {
+    failure = error;
+    speedState = "failed";
+  }
+  for (const { card, status, readyText, retry } of speedCards) {
+    retry.removeAttribute("aria-disabled");
+    if (failure) {
+      status.textContent = failure.name === "TimeoutError"
+        ? "测速组件加载超时。可以在此重试。"
+        : "测速组件未能加载。可以在此重试。";
+      retry.hidden = false;
+    } else {
+      status.textContent = readyText;
+      if (document.activeElement === retry && card.open) card.querySelector("[data-speed-start]").focus({ preventScroll: true });
+      retry.hidden = true;
+    }
+  }
+}
+for (const { card, retry } of speedCards) {
+  retry.addEventListener("click", prepareSpeed);
   card.addEventListener("toggle", () => {
-    if (!card.open) return;
-    speedModule ??= import("./speed.js").catch(() => {
-      for (const speedCard of speedCards) {
-        speedCard.querySelector("[data-speed-status]").textContent = "测速组件未能加载，请重新加载页面后再试。";
-        speedCard.querySelector("[data-speed-reload]").hidden = false;
-      }
-    });
+    if (card.open && speedState === "idle") void prepareSpeed();
   });
 }
 refresh.addEventListener("click", runChecks);

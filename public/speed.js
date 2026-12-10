@@ -1,3 +1,5 @@
+import { retryableModule } from "./lib.js";
+
 // The engines are loaded lazily, only after a visitor starts a test.
 const cards = [...document.querySelectorAll("[data-speed-engine]")];
 let active;
@@ -323,17 +325,9 @@ function prepareCloudflareRuntime() {
   if (timing && !("nextHopProtocol" in timing)) Object.defineProperty(timing, "nextHopProtocol", { configurable: true, get: () => "" });
 }
 
-// A failed dynamic import is remembered for that URL, so a retry asks for a fresh one.
-let cloudflareImportFailures = 0;
-async function loadCloudflare() {
-  const retry = cloudflareImportFailures ? "?retry=" + cloudflareImportFailures : "";
-  try {
-    return (await import("./vendor/cloudflare-speedtest-1.17.0/speedtest.js" + retry)).default;
-  } catch (error) {
-    cloudflareImportFailures++;
-    throw error;
-  }
-}
+// The SDK is loaded after the start click. Its own test watchdog starts later,
+// so preparation needs a separate deadline.
+const loadCloudflare = retryableModule(async (suffix) => (await import("./vendor/cloudflare-speedtest-1.17.0/speedtest.js" + suffix)).default);
 
 async function cloudflare(run) {
   prepareCloudflareRuntime();
@@ -469,28 +463,36 @@ async function start(card) {
   try {
     if (card.dataset.speedEngine === "cloudflare") await cloudflare(run);
     else ndt7(run);
-  } catch {
-    end(run, "测速无法启动。请检查连接或更换浏览器后重试。");
+  } catch (error) {
+    end(run, error?.name === "TimeoutError"
+      ? "测速引擎加载超时，点击开始可重试。"
+      : "测速无法启动。请检查连接或更换浏览器后重试。");
   }
 }
 
-for (const card of cards) {
-  card.querySelector("[data-speed-start]").addEventListener("click", (event) => {
-    // NDT7 publishes test data; do not treat synthetic clicks as consent.
-    if (card.dataset.speedEngine !== "ndt7" || event.isTrusted) start(card);
+// Evaluating a timed-out import later must not bind handlers or start traffic.
+let initialized = false;
+export function initSpeed() {
+  if (initialized) return;
+  initialized = true;
+  for (const card of cards) {
+    card.querySelector("[data-speed-start]").addEventListener("click", (event) => {
+      // NDT7 publishes test data; do not treat synthetic clicks as consent.
+      if (card.dataset.speedEngine !== "ndt7" || event.isTrusted) start(card);
+    });
+    const stop = card.querySelector("[data-speed-stop]");
+    stop.addEventListener("click", () => {
+      if (active?.card === card) end(active, "已停止", "stopped");
+    });
+    card.addEventListener("toggle", () => {
+      if (!card.open && active?.card === card) end(active, "已关闭并停止", "stopped");
+    });
+  }
+  window.addEventListener("pagehide", () => { if (active) end(active, "已停止", "stopped"); });
+  // Phones suspend a hidden page, which would stretch the measured transfer times and report a
+  // falsely slow line as complete; stop instead and let the person start again.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && active) end(active, "页面切到了后台，测速已停止。回到页面后可重新开始。", "stopped");
   });
-  const stop = card.querySelector("[data-speed-stop]");
-  stop.addEventListener("click", () => {
-    if (active?.card === card) end(active, "已停止", "stopped");
-  });
-  card.addEventListener("toggle", () => {
-    if (!card.open && active?.card === card) end(active, "已关闭并停止", "stopped");
-  });
+  updateButtons();
 }
-window.addEventListener("pagehide", () => { if (active) end(active, "已停止", "stopped"); });
-// Phones suspend a hidden page, which would stretch the measured transfer times and report a
-// falsely slow line as complete; stop instead and let the person start again.
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && active) end(active, "页面切到了后台，测速已停止。回到页面后可重新开始。", "stopped");
-});
-updateButtons();

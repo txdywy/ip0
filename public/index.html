@@ -14,12 +14,12 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="preload" href="./assets/style.c73e7fd26b.css" as="style">
-  <link rel="modulepreload" href="./assets/lib.6c307346f3.js">
-  <link rel="modulepreload" href="./assets/endpoints.3bed6af17e.js">
+  <link rel="modulepreload" href="./assets/lib.a974876ee1.js">
+  <link rel="modulepreload" href="./assets/endpoints.1ff5ef30d2.js">
   <link rel="modulepreload" href="./assets/probe-runner.752b4d8f45.js">
   <link rel="preconnect" href="https://ipwho.is" crossorigin>
   <script defer src="./assets/analytics.3b61e03a44.js"></script>
-  <script type="module" src="./assets/app.6c595c78e2.js"></script>
+  <script type="module" src="./assets/app.e203c9613c.js"></script>
   <noscript><link rel="stylesheet" href="./assets/style.c73e7fd26b.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
@@ -337,7 +337,7 @@
         <summary><strong>Cloudflare</strong><span class="status" data-speed-badge>边缘节点</span></summary>
         <div class="speed-body">
           <p class="hint speed-about">测到 Cloudflare 边缘节点的速率和延迟。使用约 61 MB 以内的数据负载，结果不代表宽带峰值；对方会看到本次连接 IP。</p>
-          <div class="speed-actions"><button type="button" class="primary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button><button type="button" class="secondary" data-speed-reload hidden>重新加载页面</button></div>
+          <div class="speed-actions"><button type="button" class="primary" data-speed-start disabled>开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button><button type="button" class="secondary" data-speed-retry hidden>重试加载测速</button></div>
           <div class="speed-runway">
             <ol class="speed-steps" aria-label="测速阶段">
               <li data-speed-step="latency"><span aria-hidden="true"></span>延迟</li>
@@ -371,7 +371,7 @@
         <div class="speed-body">
           <p class="hint speed-about">测到 M-Lab 节点的单连接速率。测试流量随网速变化。</p>
           <p class="hint" id="ndt-data-note">M-Lab 会收集并公开本次的公网 IP 和测量结果，并长期保留。<a href="https://www.measurementlab.net/privacy/" target="_blank" rel="noopener noreferrer">数据政策</a></p>
-          <div class="speed-actions"><button type="button" class="primary" data-speed-start aria-describedby="ndt-data-note" disabled>同意并开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button><button type="button" class="secondary" data-speed-reload hidden>重新加载页面</button></div>
+          <div class="speed-actions"><button type="button" class="primary" data-speed-start aria-describedby="ndt-data-note" disabled>同意并开始测速</button><button type="button" class="secondary" data-speed-stop hidden>停止测速</button><button type="button" class="secondary" data-speed-retry hidden>重试加载测速</button></div>
           <div class="speed-runway">
             <ol class="speed-steps" aria-label="测速阶段">
               <li data-speed-step="connect"><span aria-hidden="true"></span>选点</li>
