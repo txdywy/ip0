@@ -7,12 +7,14 @@ const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf
 // Only the early-request part; the browser check before it sets window.ip0Legacy.
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1].split("// 首屏加载画面")[0].split("// @legacy-end")[1];
 
-function start(fetch, { startTime = 1000 } = {}) {
+function start(fetch, { startTime = 1000, entries } = {}) {
   let now = startTime;
   const timers = new Set();
   const window = { ip0Legacy: false };
+  const performance = { now: () => now };
+  if (entries) performance.getEntriesByName = (url, type) => (type === "resource" ? entries(url) : []);
   vm.runInNewContext(script, {
-    AbortController, fetch, performance: { now: () => now }, window,
+    AbortController, fetch, performance, window,
     setTimeout: (callback, delay) => {
       assert.equal(delay, 10000);
       timers.add(callback);
@@ -57,4 +59,15 @@ test("a cancelled prefetch aborts its actual fetch without affecting other endpo
   entry.abort();
   assert.equal((await entry.promise).error, "cancelled");
   assert.equal(signals.filter((signal) => signal.aborted).length, 1);
+});
+
+test("latency comes from Resource Timing, not from when the busy page got round to the callback", async () => {
+  const { window, advanceTo } = start(async () => ({ ok: true, status: 200, text: async () => "192.0.2.1" }), {
+    // An entry from an earlier visit to the same URL must not be used.
+    entries: (url) => (url.includes("amazonaws") ? [] : [{ startTime: 400, responseEnd: 450 }, { startTime: 1000.2, responseEnd: 1180.6 }]),
+  });
+  advanceTo(1300);
+  for (const [url, { promise }] of window.ip0Early) {
+    assert.equal((await promise).ms, url.includes("amazonaws") ? 300 : 180, url);
+  }
 });

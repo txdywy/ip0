@@ -323,6 +323,80 @@ test("a JSONP body that never calls back fails at once and falls back", async ({
   await expect(row).toContainText("ipv6.testipv6.cn：回显格式异常");
 });
 
+test("loading animations run only where they can be seen and stop once the checks finish", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  await useFixtures(context, async ({ hostname }) => {
+    if (hostname === "uapis.cn" || hostname === "api6.ipify.org") await release.promise;
+  });
+  await open(page);
+  await expect(page.locator("html")).not.toHaveClass(/booting/);
+  const running = (selector) => page.evaluate((selector) => document.getAnimations()
+    .filter((animation) => animation.playState === "running" && animation.effect?.target?.closest(selector)).length, selector);
+  try {
+    await expect.poll(() => running("#domestic")).toBeGreaterThan(0);
+    // A closed panel's rows are still loading, but nothing there can be seen.
+    await expect(page.locator("#overseas-v6 .address")).toHaveAttribute("data-state", "loading");
+    expect(await running("#ipv6-panel .card")).toBe(0);
+    const summary = page.locator("#ipv6-panel summary");
+    await summary.click();
+    await expect.poll(() => running("#ipv6-panel .card")).toBeGreaterThan(0);
+    // Closing stops them at once, and reopening a row that is still loading starts them again.
+    await summary.click();
+    await expect.poll(() => running("#ipv6-panel .card")).toBe(0);
+    await summary.click();
+    await expect.poll(() => running("#ipv6-panel .card")).toBeGreaterThan(0);
+    await summary.click();
+  } finally {
+    release.resolve();
+  }
+  await mainDone(page);
+  await expect(page.locator("#extra-count")).not.toHaveText(/检测中|等待/);
+  // Nothing keeps ticking on the main thread after the page has settled.
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length)).toBe(0);
+});
+
+test("overlapping requests to one URL each keep their own latency", async ({ context, page }) => {
+  let slow = false;
+  let dnsHits = 0;
+  await useFixtures(context, async ({ hostname }) => {
+    if (hostname !== "dns.google" || !slow) return;
+    // The Google IPv4 card's retry is slow; the Google IPv6 card's retry starts later and ends first.
+    dnsHits += 1;
+    await new Promise((resolve) => setTimeout(resolve, dnsHits === 1 ? 900 : 100));
+    return subnet("45.76.10.0/24");
+  });
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("#extra-count")).not.toHaveText(/检测中|等待/);
+  slow = true;
+  await page.locator("#ipv6-panel summary").click();
+  await page.locator("#google .retry").click();
+  await expect.poll(() => dnsHits).toBe(1);
+  await page.waitForTimeout(150);
+  await page.locator("#google-v6 .retry").click();
+  await expect.poll(() => dnsHits).toBe(2);
+  await expect(page.locator("#google .retry")).not.toHaveAttribute("data-spinning");
+  await expect(page.locator("#google-v6 .retry")).not.toHaveAttribute("data-spinning");
+  const latency = page.locator("#google .address").first().locator("[data-latency]");
+  await expect(latency).toHaveAttribute("title", /首次请求 \d+ ms/);
+  const ms = Number((await latency.getAttribute("title")).match(/首次请求 (\d+) ms/)[1]);
+  expect(ms).toBeGreaterThanOrEqual(850);
+});
+
+test("latency keeps using Resource Timing after its buffer fills up", async ({ context, page }) => {
+  await useFixtures(context);
+  await open(page);
+  await mainDone(page);
+  const recorded = await page.evaluate(async () => {
+    performance.setResourceTimingBufferSize(2);
+    for (const path of ["/robots.txt", "/sitemap.xml", "/llms.txt"]) await (await fetch(path, { cache: "no-store" })).text();
+    // Entries that arrive while the buffer is full are added once the event handler made room.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return performance.getEntriesByName(new URL("/llms.txt", location.href).href, "resource").length;
+  });
+  expect(recorded).toBe(1);
+});
+
 test("rechecks the URL before adding Analytics", async ({ context, page }) => {
   const release = Promise.withResolvers();
   const followUp = Promise.withResolvers();

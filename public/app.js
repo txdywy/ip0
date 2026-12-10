@@ -1,5 +1,5 @@
 import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
-import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, reservedLabel, retryableModule, speedOf } from "./lib.js";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
 import { createProbeRunner } from "./probe-runner.js";
 
 const timeoutMs = 10000;
@@ -25,6 +25,16 @@ const enableWebrtc = document.querySelector("#enable-webrtc");
 function setStatus(element, text, state = "") {
   element.textContent = text;
   element.dataset.state = state;
+}
+
+// Latency comes from the browser's Resource Timing record when it has one (see networkDuration).
+// A run adds about 40 entries; the default buffer of 250 would fill after a few refreshes. When
+// even this one is full, clearing it makes room, and the waiting entries are added afterwards.
+performance.setResourceTimingBufferSize?.(1000);
+performance.addEventListener?.("resourcetimingbufferfull", () => performance.clearResourceTimings());
+function elapsedSince(url, started) {
+  const entries = performance.getEntriesByName?.(url, "resource") ?? [];
+  return networkDuration(entries, started) ?? Math.round(performance.now() - started);
 }
 
 const fetchOptions = {
@@ -264,7 +274,7 @@ async function request(provider, signal) {
   const started = performance.now();
   try {
     const data = await requesters[provider.request ?? "json"](provider.url, controller.signal);
-    return { data, ms: Math.round(performance.now() - started) };
+    return { data, ms: elapsedSince(provider.url, started) };
   } catch (error) {
     if (signal?.aborted) throw new Error("已取消");
     if (controller.signal.aborted) throw new Error("请求超时");
@@ -394,7 +404,7 @@ async function showGeo(probe) {
     // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
     const country = result.details[0].split(/\s+/)[0];
     const code = countryCode(country);
-    flag.textContent = flagEmoji(code);
+    flag.textContent = prepareFlag(flagEmoji(code));
     text.textContent = result.details.join(" · ");
     source.textContent = geoFromProbe;
     probe.geo = { text: text.textContent, flag: flag.textContent };
@@ -408,7 +418,7 @@ async function showGeo(probe) {
   const info = await lookupGeo(result.ip.split("/")[0]);
   if (probe.result !== result) return;
   delete geo.dataset.loading;
-  flag.textContent = info?.flag ?? "";
+  flag.textContent = prepareFlag(info?.flag ?? "");
   text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
   source.textContent = info?.host ?? "";
   probe.geo = info;
@@ -712,13 +722,16 @@ async function runExtraChecks(round) {
   }
 }
 
-function runChecks() {
+function runChecks(firstRun = false) {
   if (panelBusy("main")) return;
   const round = ++currentRound;
   resetCopy(copyAll, copyReport);
   extraRoundRequested = round;
   void runMainChecks(round);
-  startQueuedExtra();
+  // On page load the folded panel (sandbox iframes, WebRTC) is set up one task later, so the
+  // loading screen can hand over sooner. Its early requests are already in flight.
+  if (firstRun) setTimeout(startQueuedExtra);
+  else startQueuedExtra();
 }
 
 // Re-run only the rows inside one card.
@@ -919,7 +932,9 @@ glance.hidden = false;
 copyAll.addEventListener("click", () => {
   void copyText(copyAll, reportText(), copyReport);
 });
-clearLegacyGeoStorage();
+// The first localStorage access can wait on disk; nothing depends on this cleanup.
+if ("requestIdleCallback" in window) requestIdleCallback(clearLegacyGeoStorage, { timeout: 3000 });
+else setTimeout(clearLegacyGeoStorage, 1000);
 // Apple and Android draw flag emoji natively; elsewhere (mostly Windows) the 78 KB
 // Twemoji flag font is enabled. A flag drawn in colour has strongly red pixels for 🇨🇳.
 function needsFlagFont() {
@@ -939,7 +954,15 @@ function needsFlagFont() {
     return true;
   }
 }
-if (needsFlagFont()) document.documentElement.classList.add("flag-font");
+// Checked when the first flag is shown, not during startup: drawing an emoji can load a font.
+let flagFontChecked = false;
+function prepareFlag(emoji) {
+  if (emoji && !flagFontChecked) {
+    flagFontChecked = true;
+    if (needsFlagFont()) document.documentElement.classList.add("flag-font");
+  }
+  return emoji;
+}
 
 enableWebrtc.addEventListener("click", () => {
   webrtcEnabled = true;
@@ -996,8 +1019,20 @@ for (const { card, retry } of speedCards) {
     if (card.open && speedState === "idle") void prepareSpeed();
   });
 }
-refresh.addEventListener("click", runChecks);
-runChecks();
+// A closed <details> stops style updates for its content, so the rule in style.css that keeps
+// loading animations out of closed panels cannot end one that was already running when the
+// panel closed. Reading the computed style applies that rule, and the browser stops it.
+for (const panel of [document.querySelector("#ipv6-panel"), document.querySelector("#extra-panel")]) {
+  panel.addEventListener("toggle", () => {
+    if (panel.open) return;
+    for (const animation of panel.getAnimations({ subtree: true })) {
+      const { target, pseudoElement } = animation.effect ?? {};
+      if (target) void getComputedStyle(target, pseudoElement).animationName;
+    }
+  });
+}
+refresh.addEventListener("click", () => runChecks());
+runChecks(true);
 // The inline loading script attaches style.css. If something blocked that script, attach it here.
 const preloadedStyle = document.querySelector('link[rel="preload"][as="style"]');
 if (preloadedStyle && !document.querySelector(`link[rel="stylesheet"][href="${preloadedStyle.href}"]`)) {
