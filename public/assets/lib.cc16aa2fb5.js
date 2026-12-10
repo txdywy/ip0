@@ -297,11 +297,13 @@ export function diagnose(rows, ipv6 = {}) {
 // The browser's own record of a request (Resource Timing), from its start to the last byte.
 // Timing around the promise also counts the wait for a busy main thread before the
 // callback runs, which on a slow phone adds up to ~100 ms while the page renders.
-// `entries` are getEntriesByName(url, "resource"); null when none matches this request.
+// `entries` are getEntriesByName(url, "resource"), sorted by start time. This request's own
+// entry is the first one that starts with it: a later request to the same URL may finish first.
+// null when there is none (not recorded, or the buffer was full).
 export function networkDuration(entries, started) {
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const { startTime, responseEnd } = entries[index];
-    if (startTime >= started - 1 && responseEnd > startTime) return Math.round(responseEnd - startTime);
+  for (const { startTime, responseEnd } of entries) {
+    if (startTime < started - 1) continue;
+    return startTime - started < 100 && responseEnd > startTime ? Math.round(responseEnd - startTime) : null;
   }
   return null;
 }

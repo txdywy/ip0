@@ -1,5 +1,5 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.e2acb387d6.js";
-import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.20205fcd4a.js";
+import { extraGroups, geoProviders, groups, probes } from "./endpoints.85fc5da435.js";
+import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.cc16aa2fb5.js";
 import { createProbeRunner } from "./probe-runner.752b4d8f45.js";
 
 const timeoutMs = 10000;
@@ -28,8 +28,10 @@ function setStatus(element, text, state = "") {
 }
 
 // Latency comes from the browser's Resource Timing record when it has one (see networkDuration).
-// A run adds about 40 entries; the default buffer of 250 would fill after a few refreshes.
+// A run adds about 40 entries; the default buffer of 250 would fill after a few refreshes. When
+// even this one is full, clearing it makes room, and the waiting entries are added afterwards.
 performance.setResourceTimingBufferSize?.(1000);
+performance.addEventListener?.("resourcetimingbufferfull", () => performance.clearResourceTimings());
 function elapsedSince(url, started) {
   const entries = performance.getEntriesByName?.(url, "resource") ?? [];
   return networkDuration(entries, started) ?? Math.round(performance.now() - started);
@@ -976,7 +978,7 @@ enableWebrtc.addEventListener("click", () => {
 }, { once: true });
 // Fetch the controls only after someone opens a card. Starting a test is
 // still a separate action; a retry only recovers the controls.
-const loadSpeed = retryableModule((suffix) => import("./speed.8427d39f3f.js" + suffix));
+const loadSpeed = retryableModule((suffix) => import("./speed.78a6e725f9.js" + suffix));
 const speedCards = [...document.querySelectorAll("[data-speed-engine]")].map((card) => {
   const status = card.querySelector("[data-speed-status]");
   return { card, status, readyText: status.textContent, retry: card.querySelector("[data-speed-retry]") };

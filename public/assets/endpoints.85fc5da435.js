@@ -14,7 +14,7 @@
 // "stun" requests gather WebRTC candidates from a STUN server over UDP; CSP
 // connect-src does not govern WebRTC, and `host` names the server for display.
 
-import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readStun, readText, readTrace, readUapis } from "./lib.20205fcd4a.js";
+import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readStun, readText, readTrace, readUapis } from "./lib.cc16aa2fb5.js";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.

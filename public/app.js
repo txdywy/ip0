@@ -28,8 +28,10 @@ function setStatus(element, text, state = "") {
 }
 
 // Latency comes from the browser's Resource Timing record when it has one (see networkDuration).
-// A run adds about 40 entries; the default buffer of 250 would fill after a few refreshes.
+// A run adds about 40 entries; the default buffer of 250 would fill after a few refreshes. When
+// even this one is full, clearing it makes room, and the waiting entries are added afterwards.
 performance.setResourceTimingBufferSize?.(1000);
+performance.addEventListener?.("resourcetimingbufferfull", () => performance.clearResourceTimings());
 function elapsedSince(url, started) {
   const entries = performance.getEntriesByName?.(url, "resource") ?? [];
   return networkDuration(entries, started) ?? Math.round(performance.now() - started);

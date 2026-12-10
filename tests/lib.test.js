@@ -138,4 +138,7 @@ test("networkDuration reads this request's Resource Timing entry", () => {
   assert.equal(networkDuration(entries, 600), null, "an older request to the same URL does not count");
   assert.equal(networkDuration([{ startTime: 500, responseEnd: 0 }], 500), null, "an unfinished entry does not count");
   assert.equal(networkDuration([], 500), null);
+  // A later request to the same URL that finished first is listed after this one.
+  assert.equal(networkDuration([{ startTime: 500.2, responseEnd: 900 }, { startTime: 650, responseEnd: 700 }], 500), 400);
+  assert.equal(networkDuration([{ startTime: 650, responseEnd: 700 }], 500), null, "not this request's entry");
 });

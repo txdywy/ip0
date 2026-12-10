@@ -12,11 +12,13 @@ const scripts = /^https:\/\/ipv6\.testipv6\.cn\/ip\/$/;
 // promise also counts time the callback waited while the page's main thread was busy.
 function networkMs(url, started) {
   const entries = performance.getEntriesByName(url, "resource");
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const { startTime, responseEnd } = entries[index];
-    if (startTime >= started - 1 && responseEnd > startTime) return Math.round(responseEnd - startTime);
+  // Sorted by start time: this request's entry is the first one that starts with it.
+  const fallback = Math.round(performance.now() - started);
+  for (const { startTime, responseEnd } of entries) {
+    if (startTime < started - 1) continue;
+    return startTime - started < 100 && responseEnd > startTime ? Math.round(responseEnd - startTime) : fallback;
   }
-  return Math.round(performance.now() - started);
+  return fallback;
 }
 async function timed(url, timeout) {
   const controller = new AbortController();
