@@ -308,13 +308,26 @@ export function networkDuration(entries, started) {
   return null;
 }
 
-// Dynamic imports cannot be aborted. Bound the wait, but let only the winning
-// import provide a module. A new URL avoids the browser's failed module cache.
+// Dynamic imports cannot be aborted. Bound the wait; a retry requests a new URL (the browser
+// caches a failed module) but keeps racing imports that only timed out, so on a slow but working
+// link the download already in flight can still win. The first module to arrive is the only one used.
 export function retryableModule(importModule, timeoutMs = 8000) {
   let current;
-  let failures = 0;
+  let loaded;
+  let attempts = 0;
+  const inFlight = new Set();
   return () => {
     if (current) return current;
+    // An import that timed out may finish later while nobody waits; use it rather than load again.
+    if (loaded) return (current = loaded);
+    const suffix = attempts ? "?retry=" + attempts : "";
+    attempts += 1;
+    const imported = Promise.resolve().then(() => importModule(suffix));
+    inFlight.add(imported);
+    imported.then(() => {
+      loaded ??= imported;
+      inFlight.clear();
+    }, () => inFlight.delete(imported));
     let timer;
     const deadline = new Promise((_, reject) => {
       timer = setTimeout(() => {
@@ -323,9 +336,10 @@ export function retryableModule(importModule, timeoutMs = 8000) {
         reject(error);
       }, timeoutMs);
     });
-    const imported = Promise.resolve().then(() => importModule(failures ? "?retry=" + failures : ""));
-    current = Promise.race([imported, deadline]).catch((error) => {
-      failures += 1;
+    // A slower earlier import cannot fail this attempt; only its success counts.
+    const earlier = [...inFlight].filter((pending) => pending !== imported)
+      .map((pending) => pending.then((module) => module, () => new Promise(() => {})));
+    current = Promise.race([imported, ...earlier, deadline]).catch((error) => {
       current = undefined;
       throw error;
     }).finally(() => clearTimeout(timer));
