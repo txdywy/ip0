@@ -31,3 +31,47 @@ test("failed imports get a distinct URL on each retry", async () => {
   assert.equal(await load(), "ready");
   assert.deepEqual(seen, ["", "?retry=1", "?retry=2"]);
 });
+
+test("on a slow link a retry still accepts the import that timed out once it arrives", async () => {
+  const seen = [];
+  let finishSlow;
+  const load = retryableModule((suffix) => {
+    seen.push(suffix);
+    if (!suffix) return new Promise((resolve) => { finishSlow = resolve; });
+    return new Promise(() => {});
+  }, 20);
+  await assert.rejects(load(), { name: "TimeoutError" });
+  const retry = load();
+  finishSlow("slow but complete");
+  assert.equal(await retry, "slow but complete");
+  assert.equal(await load(), "slow but complete");
+  assert.deepEqual(seen, ["", "?retry=1"]);
+});
+
+test("an import that finishes while nobody waits is reused instead of loading again", async () => {
+  const seen = [];
+  let finishSlow;
+  const load = retryableModule((suffix) => {
+    seen.push(suffix);
+    return new Promise((resolve) => { finishSlow = resolve; });
+  }, 10);
+  await assert.rejects(load(), { name: "TimeoutError" });
+  finishSlow("arrived later");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(await load(), "arrived later");
+  assert.deepEqual(seen, [""]);
+});
+
+test("an earlier import that fails does not fail the retry in progress", async () => {
+  const seen = [];
+  let failSlow;
+  const load = retryableModule((suffix) => {
+    seen.push(suffix);
+    if (!suffix) return new Promise((_, reject) => { failSlow = reject; });
+    return new Promise((resolve) => setTimeout(() => resolve("fresh"), 5));
+  }, 10);
+  await assert.rejects(load(), { name: "TimeoutError" });
+  const retry = load();
+  failSlow(new Error("dropped"));
+  assert.equal(await retry, "fresh");
+});
