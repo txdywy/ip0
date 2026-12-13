@@ -1,3 +1,4 @@
+import { googleWireQuery } from "../public/endpoints.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -27,17 +28,31 @@ test("contains checks subnet membership", () => {
 });
 
 test("Google readers extract the client subnet", () => {
-  const json = { Answer: [{ data: "172.217.1.1" }, { data: "\"edns0-client-subnet 1.2.3.0/24\"" }] };
+  const json = { Status: 0, Answer: [{ type: 1, data: "172.217.1.1" }, { type: 16, data: "\"edns0-client-subnet 1.2.3.0/24\"" }] };
   assert.equal(readGoogle(json).ip, "1.2.3.0/24");
   assert.equal(readGoogle({}).ip, undefined);
-  const noPrefix = { data: '"edns0-client-subnet 1.2.3.4"' };
-  const zeroPrefix = { data: '"edns0-client-subnet 0.0.0.0/0"' };
-  assert.equal(readGoogle({ Answer: [noPrefix, null, zeroPrefix] }).ip, undefined);
-  assert.equal(readGoogle({ Answer: [zeroPrefix, ...json.Answer] }).ip, "1.2.3.0/24");
-  const wire = new TextEncoder().encode("\u0000&edns0-client-subnet 2001:db8:1::/56\u0000");
+  const noPrefix = { type: 16, data: '"edns0-client-subnet 1.2.3.4"' };
+  const zeroPrefix = { type: 16, data: '"edns0-client-subnet 0.0.0.0/0"' };
+  assert.equal(readGoogle({ Status: 0, Answer: [noPrefix, null, zeroPrefix] }).ip, undefined);
+  assert.equal(readGoogle({ Status: 0, Answer: [zeroPrefix, ...json.Answer] }).ip, "1.2.3.0/24");
+  assert.equal(readGoogle({ ...json, Status: 2 }).ip, undefined);
+  assert.equal(readGoogle({ ...json, TC: true }).ip, undefined);
+  assert.equal(readGoogle({ Status: 0, Answer: [{ ...json.Answer[1], type: 1 }] }).ip, undefined);
+  const question = Buffer.from(googleWireQuery, "base64");
+  question[2] = 0x81;
+  question[7] = 1;
+  const packet = text => Buffer.concat([question, Buffer.from([192, 12, 0, 16, 0, 1, 0, 0, 0, 5, 0, text.length + 1, text.length]), Buffer.from(text)]);
+  const wire = packet("edns0-client-subnet 2001:db8:1::/56");
   assert.equal(readGoogleWire(wire).ip, "2001:db8:1::/56");
-  const noSubnet = new TextEncoder().encode("\u0000&edns0-client-subnet ::/0\u0000");
-  assert.equal(readGoogleWire(noSubnet).ip, undefined);
+  assert.equal(readGoogleWire(packet("edns0-client-subnet ::/0")).ip, undefined);
+  assert.equal(readGoogleWire(packet("edns0-client-subnet 1.2.3.0/24oops")).ip, undefined);
+  assert.equal(readGoogleWire(Buffer.from("<p>edns0-client-subnet 2001:db8:ffff::/48oops</p>")).ip, undefined);
+  for (const [offset, value] of [[3, 2], [2, 0x83], [12, 255], [question.length + 1, question.length], [question.length + 3, 1]]) {
+    const broken = Buffer.from(wire);
+    broken[offset] = value;
+    assert.equal(readGoogleWire(broken).ip, undefined);
+  }
+  for (let cut = 0; cut < wire.length; cut++) assert.equal(readGoogleWire(wire.subarray(0, cut)).ip, undefined);
 });
 
 test("country names map to flags", () => {
@@ -119,7 +134,7 @@ test("diagnose compares observed exits and reports WebRTC by address family", ()
   assert.match(unverified[0].text, /同一个出口/);
   assert.deepEqual(unverified.slice(1), [
     { tone: "info", text: "WebRTC IPv4 未验证：未取得 STUN 回显" },
-    { tone: "info", text: "WebRTC IPv6 STUN 回显 2606:4700::1" },
+    { tone: "info", text: "WebRTC IPv6 STUN 回显 2606:4700::1，缺少可比的公网出口" },
   ]);
 
   const direct = diagnose({ domestic, overseas: domestic, webrtc: domestic });

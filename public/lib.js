@@ -32,6 +32,17 @@ export function getAddress(value) {
   return { ...address, ip: `${address.ip}/${prefix}`, prefix };
 }
 
+// Browser and health check must agree on which type of reply can win a race.
+export function echoAddress(provider, value) {
+  const address = getAddress(value);
+  if (!address) return null;
+  return (provider.kind === "subnet" ? address.prefix > 0 : address.prefix === undefined) ? address : null;
+}
+
+export function isDnsMessage(response) {
+  return /^application\/dns-message(?:\s*;|$)/i.test(response.headers.get("content-type")?.trim() ?? "");
+}
+
 export function toBigInt(ip, family) {
   if (family === "IPv4") {
     return ip.split(".").reduce((sum, octet) => (sum << 8n) + BigInt(octet), 0n);
@@ -165,24 +176,83 @@ function googleSubnet(value) {
   return subnet?.prefix > 0 ? subnet.ip : undefined;
 }
 
-export const readGoogle = ({ Answer } = {}) => {
-  for (const answer of Array.isArray(Answer) ? Answer : []) {
-    if (typeof answer?.data !== "string") continue;
-    const record = answer.data.replace(/"/g, "").trim();
-    if (!record.startsWith(subnetPrefix)) continue;
-    const ip = googleSubnet(record.slice(subnetPrefix.length));
+const echoName = "o-o.myaddr.l.google.com";
+function subnetTxt(record) {
+  if (record.startsWith(subnetPrefix)) return googleSubnet(record.slice(subnetPrefix.length));
+}
+
+export function readGoogle({ Status, TC, Answer } = {}) {
+  if (Status !== 0 || TC || !Array.isArray(Answer)) return {};
+  for (const answer of Answer) {
+    if (answer?.type !== 16 || typeof answer.data !== "string") continue;
+    if (answer.name && String(answer.name).toLowerCase().replace(/\.$/, "") !== echoName) continue;
+    const ip = subnetTxt(answer.data.trim().replace(/^"([^"]*)"$/, "$1"));
     if (ip) return { ip };
   }
-  return { ip: undefined };
-};
-export const readGoogleWire = (bytes) => {
-  const text = new TextDecoder("latin1").decode(bytes);
-  for (const [, value] of text.matchAll(/edns0-client-subnet ([\da-f:.]+\/\d+)/gi)) {
-    const ip = googleSubnet(value);
-    if (ip) return { ip };
+  return {};
+}
+
+// Read only IN/TXT answers for our exact DoH question. A URL or a notice
+// containing subnet-like text is not a DNS answer. Compression pointers must
+// point backward; cap both expanded name length and traversal work.
+export function readGoogleWire(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 12 || bytes.length > 65535) return {};
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const u16 = (i) => view.getUint16(i);
+  function name(start) {
+    let pos = start, end, length = 0;
+    const labels = [];
+    for (let steps = 0; steps < 128; steps++) {
+      const size = view.getUint8(pos++);
+      if (!size) return { value: labels.join(".").toLowerCase(), end: end ?? pos };
+      if ((size & 0xc0) === 0xc0) {
+        const target = ((size & 63) << 8) | view.getUint8(pos++);
+        if (target < 12 || target >= pos - 2) break;
+        end ??= pos;
+        pos = target;
+      } else {
+        length += 1 + size;
+        if (size > 63 || length > 254 || pos + size > bytes.length) break;
+        const label = String.fromCharCode(...bytes.subarray(pos, pos + size));
+        if (label.includes(".")) break;
+        labels.push(label);
+        pos += size;
+      }
+    }
+    throw new RangeError("Invalid DNS name");
   }
-  return { ip: undefined };
-};
+  try {
+    // The query uses ID 0. Require a standard response without truncation or DNS errors.
+    if (u16(0) || (u16(2) & 0xfa0f) !== 0x8000 || u16(4) !== 1) return {};
+    const question = name(12);
+    if (question.value !== echoName || u16(question.end) !== 16 || u16(question.end + 2) !== 1) return {};
+    let pos = question.end + 4, ip;
+    const answers = u16(6), total = answers + u16(8) + u16(10);
+    for (let i = 0; i < total; i++) {
+      const owner = name(pos);
+      pos = owner.end;
+      const type = u16(pos), klass = u16(pos + 2);
+      const end = pos + 10 + u16(pos + 8);
+      if (end > bytes.length || (type === 41 && bytes[pos + 4] !== 0)) return {};
+      pos += 10;
+      if (i < answers && type === 16 && klass === 1 && owner.value === echoName) {
+        let record = "";
+        while (pos < end) {
+          const size = bytes[pos++];
+          if (pos + size > end) return {};
+          record += String.fromCharCode(...bytes.subarray(pos, pos + size));
+          pos += size;
+        }
+        ip ??= subnetTxt(record);
+      }
+      pos = end;
+    }
+    return pos === bytes.length ? { ip } : {};
+  } catch (error) {
+    if (error instanceof RangeError) return {};
+    throw error;
+  }
+}
 
 // Cloudflare /cdn-cgi/trace returns key=value lines, e.g. "ip=…", "colo=HKG", "warp=off".
 export function readTrace(text) {
@@ -236,16 +306,22 @@ export function readStun(family) {
 }
 
 // Compare observed IPv4 exits, plus WebRTC against the HTTP exits of each family.
-export function diagnose(rows, ipv6 = {}) {
-  const ok = (group) => rows[group]?.state === "success" && rows[group].result;
+export function diagnose(rows, ipv6 = {}, display = (ip) => ip) {
+  const comparable = (row) => {
+    if (row?.state !== "success" || !row.result) return;
+    if (!(row.special ?? reservedLabel(row.result))) return row.result;
+  };
+  const ok = (group) => comparable(rows[group]);
   const pending = (group) => !rows[group]?.state || rows[group].state === "loading";
   const lines = [];
 
   if (ok("domestic") && ok("overseas")) {
     const same = ok("domestic").ip === ok("overseas").ip;
-    lines.push({ tone: "info", text: same ? "国内和海外检测使用同一个出口" : "国内和海外检测使用不同出口" });
+    lines.push({ route: same ? "same" : "different", tone: "info", text: same ? "国内和海外检测使用同一个出口" : "国内和海外检测使用不同出口" });
+  } else if (["domestic", "overseas"].some((key) => rows[key]?.state === "success" && !ok(key))) {
+    lines.push({ tone: "warn", text: "检测到特殊用途地址，无法判断公网出口是否一致" });
   } else if (pending("domestic") || pending("overseas")) {
-    lines.push({ tone: "info", text: "正在检测国内和海外出口…" });
+    lines.push({ route: "pending", tone: "info", text: "正在检测国内和海外出口…" });
   } else {
     lines.push({ tone: "warn", text: `${ok("domestic") ? "海外" : ok("overseas") ? "国内" : "国内和海外"}出口未测到，暂时无法判断分流` });
   }
@@ -283,12 +359,17 @@ export function diagnose(rows, ipv6 = {}) {
       lines.push({ tone: "info", text: `WebRTC ${family} 未验证：未取得 STUN 回显` });
     } else if (webrtc?.state === "success") {
       const { ip } = webrtc.result;
+      if (!comparable(webrtc)) {
+        lines.push({ tone: "warn", text: `WebRTC ${family} STUN 回显 ${display(ip)}，特殊用途地址不参与公网比较` });
+        continue;
+      }
       const matches = [["国内", domestic], ["海外", overseas]]
-        .filter(([, row]) => row?.state === "success" && row.result.ip === ip)
+        .filter(([, row]) => comparable(row)?.ip === ip)
         .map(([label]) => label);
-      const domesticOnly = matches.length === 1 && matches[0] === "国内" && overseas?.state === "success";
-      const comparison = matches.length ? `，与${matches.join("、")}检测出口一致` : "";
-      lines.push({ tone: domesticOnly ? "warn" : "info", text: `WebRTC ${family} STUN 回显 ${ip}${comparison}` });
+      const domesticOnly = matches.length === 1 && matches[0] === "国内" && comparable(overseas);
+      const comparison = matches.length ? `，与${matches.join("、")}检测出口一致`
+        : comparable(domestic) && comparable(overseas) ? "，与国内、海外检测出口均不同" : "，缺少可比的公网出口";
+      lines.push({ tone: domesticOnly ? "warn" : "info", text: `WebRTC ${family} STUN 回显 ${display(ip)}${comparison}` });
     }
   }
   return lines;
@@ -336,10 +417,9 @@ export function retryableModule(importModule, timeoutMs = 8000) {
         reject(error);
       }, timeoutMs);
     });
-    // A slower earlier import cannot fail this attempt; only its success counts.
-    const earlier = [...inFlight].filter((pending) => pending !== imported)
-      .map((pending) => pending.then((module) => module, () => new Promise(() => {})));
-    current = Promise.race([imported, ...earlier, deadline]).catch((error) => {
+    // Reject only when every candidate fails or this attempt times out.
+    const ready = inFlight.size === 1 ? imported : Promise.any(inFlight);
+    current = Promise.race([ready, deadline]).catch((error) => {
       current = undefined;
       throw error;
     }).finally(() => clearTimeout(timer));

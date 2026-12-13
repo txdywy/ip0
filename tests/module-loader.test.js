@@ -75,3 +75,13 @@ test("an earlier import that fails does not fail the retry in progress", async (
   failSlow(new Error("dropped"));
   assert.equal(await retry, "fresh");
 });
+
+test("a failed new import waits for an earlier success within the retry window", async () => {
+  const slow = Promise.withResolvers();
+  const load = retryableModule(suffix => suffix ? Promise.reject(Error("offline")) : slow.promise, 40);
+  await assert.rejects(load(), { name: "TimeoutError" });
+  const retry = load();
+  setTimeout(() => slow.resolve("ready"), 3);
+  assert.equal(await retry, "ready");
+  assert.equal(await load(), "ready");
+});

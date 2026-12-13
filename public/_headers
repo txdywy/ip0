@@ -52,6 +52,9 @@
 /vendor/ndt7-0.1.5/ip0-worker-v6.js
   Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src https://locate.measurementlab.net/v2/nearest/ndt/ndt7; worker-src 'self'
 
+/vendor/ndt7-0.1.5/ip0-worker-v7.js
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src https://locate.measurementlab.net/v2/nearest/ndt/ndt7; worker-src 'self'
+
 /vendor/ndt7-0.1.5/ndt7-download-worker.js
   Content-Security-Policy: default-src 'none'; connect-src wss://*.measurement-lab.org
 

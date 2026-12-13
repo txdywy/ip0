@@ -21,6 +21,14 @@ function assetsOf(html) {
     .map((url) => url.href))];
 }
 
+// A valid preload can occur in a truncated HTTP 200. Never promote it to
+// the offline home. Validate cached HTML too so earlier bad copies recover.
+function completeShell(html) {
+  return /<main\b/i.test(html) && /<\/body>\s*<\/html>/i.test(html)
+    && /<script [^>]*src="\.\/(?:assets\/app\.[a-f0-9]{10,64}\.js|app\.js\?v=[a-f0-9]{10,64})"/.test(html)
+    && /href="\.\/(?:assets\/style\.[a-f0-9]{10,64}\.css|style\.css\?v=[a-f0-9]{10,64})"/.test(html);
+}
+
 async function verified(response, url) {
   if (!response?.ok || response.redirected || response.type !== "basic") return false;
   const expected = resourceHash(new URL(url));
@@ -46,11 +54,13 @@ async function refreshShell() {
   try {
     const page = await fetch(HOME, { cache: "no-cache", signal: controller.signal });
     if (!page.ok || page.redirected || page.type !== "basic") return;
-    const assets = assetsOf(await page.clone().text());
-    if (!assets.length) return;
+    const html = await page.clone().text();
+    if (!completeShell(html)) return;
+    const assets = assetsOf(html);
     const cache = await caches.open(CACHE);
     const previous = await cache.match(HOME);
-    const previousAssets = previous ? assetsOf(await previous.text()) : [];
+    const previousHTML = previous ? await previous.text() : "";
+    const previousAssets = completeShell(previousHTML) ? assetsOf(previousHTML) : [];
     const pending = await Promise.all(assets.map(async (url) => {
       if (await verified(await cache.match(url), url)) return null;
       const file = await fetch(url, { cache: "no-store", signal: controller.signal });
@@ -60,7 +70,9 @@ async function refreshShell() {
     // Publish the page last, only after its complete, validated asset set is stored. If
     // any download or write fails, leave the previous page and its assets untouched.
     for (const entry of pending) if (entry) await cache.put(...entry);
-    await cache.put(HOME, page);
+    if (previousHTML !== html) await cache.put(HOME, page);
+    // A → B → B is still two releases. Rotate only when assets change.
+    if (previousAssets.length === assets.length && assets.every(url => previousAssets.includes(url))) return;
 
     // Keep the preceding deployment too: a tab might still be starting that version.
     const keep = new Set([HOME, ...assets, ...previousAssets]);
@@ -74,16 +86,28 @@ async function refreshShell() {
 
 self.addEventListener("activate", (event) => event.waitUntil(queueRefresh()));
 
+async function cachedResponse(key) {
+  try {
+    const cache = await caches.open(CACHE);
+    const response = await cache.match(key);
+    if (!response?.ok) return;
+    if (key === HOME && !completeShell(await response.clone().text())) return;
+    if (key !== HOME && resourceHash(new URL(key.url)) && !await verified(response, key.url)) return;
+    return response;
+  } catch {
+    // Browser storage may be unavailable or an entry unreadable. Use the network.
+    return undefined;
+  }
+}
+
 async function home(request) {
-  const cache = await caches.open(CACHE);
-  return await cache.match(HOME) ?? fetch(request);
+  return await cachedResponse(HOME) ?? fetch(request);
 }
 
 async function versionedFile(request) {
   const url = request.url;
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(request);
-  if (await verified(cached, url)) return cached;
+  const cached = await cachedResponse(request);
+  if (cached) return cached;
   const response = await fetch(request, { cache: "no-store" });
   if (await verified(response, url)) return response;
   // A legacy query URL can resolve to new bytes after a deploy. Never serve those
@@ -92,12 +116,14 @@ async function versionedFile(request) {
 }
 
 async function font(request) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(request);
+  const cached = await cachedResponse(request);
   if (cached) return cached;
   const response = await fetch(request);
   if (response.ok && response.type === "basic") {
-    await cache.put(request, response.clone()).catch(() => undefined);
+    try {
+      const cache = await caches.open(CACHE);
+      await cache.put(request, response.clone());
+    } catch { /* A font cache write must not block an online response. */ }
   }
   return response;
 }

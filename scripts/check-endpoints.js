@@ -5,10 +5,10 @@ import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 import { pathToFileURL } from "node:url";
 import { geoProviders, probes } from "../public/endpoints.js";
-import { getAddress } from "../public/lib.js";
+import { echoAddress, getAddress, isDnsMessage, reservedLabel } from "../public/lib.js";
 
 const origin = "https://ip0.hackx64.eu.org";
-const timeoutMs = 15000;
+const timeoutMs = 10000; // Same HTTP budget as the page.
 const stunTimeoutMs = 4000;
 const stunCookie = 0x2112a442;
 const routeErrors = new Set(["ENETUNREACH", "EHOSTUNREACH", "EAFNOSUPPORT", "EADDRNOTAVAIL", "ENETDOWN", "EACCES", "EPERM"]);
@@ -57,7 +57,10 @@ async function fetchFor(provider, request) {
       throw new EndpointContractError(missing);
     }
   }
-  if (provider.request === "bytes") return new Uint8Array(await response.arrayBuffer());
+  if (provider.request === "bytes") {
+    if (!isDnsMessage(response)) throw new EndpointContractError("DNS 响应类型异常");
+    return new Uint8Array(await response.arrayBuffer());
+  }
   if (["text", "frame"].includes(provider.request)) return response.text();
   if (provider.request === "jsonp") {
     const body = await response.text();
@@ -184,9 +187,16 @@ export async function runHealthChecks({
     const family = provider.stack;
     const details = { ...row, isStun, family };
     if (family === "IPv6" && !ipv6) return { ...details, state: "unverified", note: "运行器没有可用的 IPv6 接口" };
+    const start = performance.now();
     try {
-      if (isStun) return { ...details, ...await stun(provider) };
+      if (isStun) {
+        const result = await stun(provider);
+        return { ...details, ...result, elapsedMs: Math.round(performance.now() - start) };
+      }
       const data = await fetchFor(row.geo ? { url: row.url } : provider, request);
+      const elapsed = performance.now() - start;
+      details.elapsedMs = Math.round(elapsed);
+      if (elapsed >= timeoutMs) throw new DOMException("HTTP deadline", "TimeoutError");
       if (row.geo) {
         const { place } = provider.read(data);
         if (!place.some(Boolean)) throw new Error("没有返回地区信息");
@@ -196,14 +206,16 @@ export async function runHealthChecks({
       let ip;
       try {
         ({ ip } = provider.read(data));
-        address = getAddress(ip);
+        address = echoAddress(provider, ip);
       } catch (error) {
         throw new EndpointContractError(`无法解析回显：${error.message}`);
       }
       if (!address) throw new EndpointContractError(`回显中没有有效 IP：${String(ip).slice(0, 60)}`);
       if (family !== "dual" && family !== address.family) throw new EndpointContractError(`预期 ${family}，实际回显 ${address.family}`);
+      if (reservedLabel(address)) throw new EndpointContractError("回显为特殊地址：" + reservedLabel(address));
       return { ...details, state: "ok", note: family === "dual" ? `本次实际使用 ${address.family}（未强制另一地址族）` : address.ip };
     } catch (error) {
+      details.elapsedMs = Math.round(performance.now() - start);
       if (!isStun && family === "IPv6") {
         if (errorHasCode(error, routeErrors)) return { ...details, state: "unreachable", note: "运行器报告 IPv6 路由不可达" };
         if (error.name === "TimeoutError" || errorHasCode(error, timeoutErrors)) {
@@ -232,8 +244,8 @@ const icon = { ok: "✅", fail: "❌", unverified: "⚪" };
 const cell = (value) => String(value).replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
 
 export function formatReport(results) {
-  const lines = ["| 状态 | 用途 | 端点 | 说明 |", "| --- | --- | --- | --- |"];
-  for (const row of results) lines.push(`| ${icon[row.state]} | ${cell(row.name)} | \`${cell(row.url)}\` | ${cell(row.note)} |`);
+  const lines = ["| 状态 | 用途 | 端点 | 耗时 | 说明 |", "| --- | --- | --- | ---: | --- |"];
+  for (const row of results) lines.push(`| ${icon[row.state]} | ${cell(row.name)} | \`${cell(row.url)}\` | ${row.elapsedMs === undefined ? "—" : row.elapsedMs + " ms"} | ${cell(row.note)} |`);
   const failed = results.filter((row) => row.state === "fail").length;
   const unverified = results.filter((row) => row.state === "unverified").length;
   const passed = results.length - failed - unverified;

@@ -121,7 +121,7 @@ test("app.js tells the loading screen when the page is ready", () => {
 test("versioned files are cached for good and the offline copy stays fresh", () => {
   const html = read("index.html");
   const block = (path) => headers.match(new RegExp(`^${path.replace(/[.*]/g, "\\$&")}\n((?:  .+\n?)+)`, "m"))[1];
-  for (const name of ["style.css", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "app.js"]) {
+  for (const name of ["style.css", "lib.js", "endpoints.js", "probe-runner.js", "report.js", "analytics.js", "app.js"]) {
     const [stem, extension] = name.split(".");
     const match = html.match(new RegExp("assets/(" + stem + "\\.[0-9a-f]{10}\\." + extension + ")"));
     assert.ok(match, name + " must stay versioned");
@@ -183,7 +183,7 @@ test("the speed integration grants only provider-scoped network permissions", ()
   assert.deepEqual(directive("worker-src"), ["'self'"]);
   assert.ok(!csp.includes("https://speed.cloudflare.com/__results"));
   assert.ok(!csp.includes("measurement-lab.org") && !csp.includes("locate.measurementlab.net"));
-  for (const version of ["v4", "v5"]) {
+  for (const version of ["v4", "v5", "v6", "v7"]) {
     assert.match(policyFor(`/vendor/ndt7-0.1.5/ip0-worker-${version}.js`), /connect-src https:\/\/locate\.measurementlab\.net\/v2\/nearest\/ndt\/ndt7;/);
   }
   for (const kind of ["download", "upload"]) {

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v6.js", import.meta.url), "utf8");
+const code = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ip0-worker-v7.js", import.meta.url), "utf8");
 async function runNdt(drive, stream = false, { nestedWorkers = true } = {}) {
   const messages = [];
   const self = { postMessage: (m) => messages.push(JSON.parse(JSON.stringify(m))) };
@@ -86,4 +86,36 @@ test("NDT7 reports a browser without nested workers before contacting M-Lab", as
   const result = await runNdt(() => { started = true; return 0; }, false, { nestedWorkers: false });
   assert.equal(started, false);
   assert.deepEqual(result, { done: true, unsupported: true, metrics: {}, partial: true });
+});
+
+test("real NDT driver cannot promote a watchdog timeout to a completed transfer", async () => {
+  const driver = readFileSync(new URL("../public/vendor/ndt7-0.1.5/ndt7-ip0-v7.js", import.meta.url), "utf8");
+  for (const mode of ["complete", "stalled", "no connection"]) {
+    const self = { postMessage(message) { if (message.done) this.result = message; } };
+    class Worker {
+      postMessage() {
+        if (mode === "no connection") return;
+        this.onmessage({data: {MsgType: "start"}});
+        this.onmessage({data: {MsgType: "measurement", Source: "client",
+          ClientData: { ElapsedTime: mode === "complete" ? 9.8 : 0.3, MeanClientMbps: 12 }}});
+        if (mode === "complete") this.onmessage({data: {MsgType: "complete"}});
+      }
+      terminate() {}
+    }
+    const context = {
+      self, Worker, performance, URL, URLSearchParams, clearTimeout,
+      setTimeout: fn => setTimeout(fn, 0),
+      fetch: async () => ({ json: async () => ({ results: [{ urls: {} }] }) }),
+      importScripts(name) {
+        assert.equal(name, "./ndt7-ip0-v7.js");
+        runInNewContext(driver, context);
+      },
+    };
+    runInNewContext(code, context);
+    await self.onmessage();
+    assert.equal(self.result.partial, mode !== "complete", mode);
+    assert.equal(!!self.result.timedOut, mode !== "complete", mode);
+    assert.equal(self.result.metrics.download, mode === "no connection" ? undefined : 12);
+    assert.equal(self.result.metrics.upload, mode === "no connection" ? undefined : 12);
+  }
 });

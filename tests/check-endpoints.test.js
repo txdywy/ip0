@@ -21,18 +21,18 @@ test("endpoint health rejects the wrong CORS origin and address family", async (
       if (hostname === "1.1.1.1" || hostname === "1.0.0.1") {
         assert.equal(headers.Origin, "null");
         const allowOrigin = hostname === "1.1.1.1" ? "https://ip0.hackx64.eu.org" : "null";
-        return new Response("192.0.2.1", { headers: { "access-control-allow-origin": allowOrigin } });
+        return new Response("45.76.10.20", { headers: { "access-control-allow-origin": allowOrigin } });
       }
       assert.equal(headers.Origin, "https://ip0.hackx64.eu.org");
-      return Response.json({ ip: hostname === "api.ipify.org" ? "2001:db8::1" : "192.0.2.1" }, { headers: { "access-control-allow-origin": "*" } });
+      return Response.json({ ip: hostname === "api.ipify.org" ? "2606:4700::1" : "45.76.10.20" }, { headers: { "access-control-allow-origin": "*" } });
     },
   });
   const { text, failed } = formatReport(results);
   assert.equal(failed, 2);
   assert.match(text, /❌.*1\.1\.1\.1.*缺少跨域许可/);
-  assert.match(text, /✅.*1\.0\.0\.1.*192\.0\.2\.1/);
+  assert.match(text, /✅.*1\.0\.0\.1.*45\.76\.10\.20/);
   assert.match(text, /❌.*api\.ipify\.org.*预期 IPv4，实际回显 IPv6/);
-  assert.match(text, /✅.*api-ipv4\.ip\.sb.*192\.0\.2\.1/);
+  assert.match(text, /✅.*api-ipv4\.ip\.sb.*45\.76\.10\.20/);
 });
 
 test("IPv6 capability excludes loopback and link-local; absent routes are visible, not passes", async () => {
@@ -41,7 +41,7 @@ test("IPv6 capability excludes loopback and link-local; absent routes are visibl
     eth0: [{ family: "IPv6", internal: false, address: "fe80::1234" }],
   };
   assert.equal(runnerHasIPv6(interfaces), false);
-  interfaces.eth0.push({ family: "IPv6", internal: false, address: "2001:db8::1" });
+  interfaces.eth0.push({ family: "IPv6", internal: false, address: "2606:4700::1" });
   assert.equal(runnerHasIPv6(interfaces), true);
   const options = {
     geo: [],
@@ -71,7 +71,7 @@ test("IPv6 capability excludes loopback and link-local; absent routes are visibl
     ] } },
     request: async (url) => {
       if (url.includes("slow")) throw timeout;
-      return Response.json({ ip: "2001:db8::1" }, { headers: { "access-control-allow-origin": "*" } });
+      return Response.json({ ip: "2606:4700::1" }, { headers: { "access-control-allow-origin": "*" } });
     },
   });
   assert.deepEqual(anyIpv6.map(({ state }) => state), ["ok", "fail"]);
@@ -94,7 +94,7 @@ test("IPv6 checks and validates JSONP without executing its response", async () 
       assert.equal(parsed.searchParams.get("callback"), "receiveProbe");
       if (parsed.hostname.startsWith("good")) {
         assert.equal(parsed.searchParams.get("other"), "1");
-        return new Response('/**/ receiveProbe({"ip":"2001:db8::1"});');
+        return new Response('/**/ receiveProbe({"ip":"2606:4700::1"});');
       }
       return new Response("<html>outage</html>");
     },
@@ -177,7 +177,7 @@ test("a regional endpoint returning a successful but malformed echo is a contrac
     probeGroups: { domestic: { IPv4: ["bad-json", "bad-ip", "wrong-family"].map(name =>
       ({ ...probe(`https://example.test/${name}`, "IPv4"), region: "cn" })) } },
     request: async url => new Response(url.endsWith("bad-json") ? "{" : JSON.stringify({
-      ip: url.endsWith("bad-ip") ? "invalid" : "2001:db8::1",
+      ip: url.endsWith("bad-ip") ? "invalid" : "2606:4700::1",
     }), { headers: { "access-control-allow-origin": "*" } }),
   });
   assert.deepEqual(results.map(({ state }) => state), ["fail", "fail", "fail"]);
@@ -198,4 +198,14 @@ test("a China-only endpoint without CORS fails only when its body is a real echo
   assert.deepEqual(results.map(({ state }) => state), ["unverified", "fail"]);
   assert.match(results[0].note, /可能受区域限制.*回显不是 IP 数据/);
   assert.match(results[1].note, /缺少跨域许可/);
+});
+
+test("a single IP provider cannot pass health with a prefix or a special address", async () => {
+  const results = await runHealthChecks({
+    ipv6: false, geo: [],
+    probeGroups: { overseas: { IPv4: ["cidr", "special"].map(key => probe("https://example.test/" + key, "IPv4")) } },
+    request: async url => Response.json({ ip: url.endsWith("cidr") ? "45.76.10.0/24" : "198.18.0.7" },
+      { headers: { "access-control-allow-origin": "*" } }),
+  });
+  assert.deepEqual(results.map(row => row.state), ["fail", "fail"]);
 });

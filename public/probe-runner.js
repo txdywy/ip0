@@ -102,3 +102,47 @@ export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0)
     });
   };
 }
+
+// One ICE gather per server per check. Deliver each family as soon as it arrives;
+// a losing hedge must not close the other family's still-active connection.
+export function createStunPool(gather) {
+  const servers = new Map();
+  function start(url) {
+    const controller = new AbortController();
+    const pending = new Map();
+    const started = performance.now();
+    const entry = { controller, consumers: 0, rows: new Map() };
+    const addresses = [];
+    for (const family of ["IPv4", "IPv6"]) {
+      const promise = new Promise((resolve) => pending.set(family, resolve));
+      entry.rows.set(family, promise);
+    }
+    function settle(family, error) {
+      pending.get(family)?.({ data: [...addresses], ms: Math.round(performance.now() - started), error });
+      pending.delete(family);
+    }
+    function finish(error) {
+      for (const family of pending.keys()) settle(family, error);
+    }
+    gather(url, controller.signal, (family, address) => {
+      if (!pending.has(family)) return;
+      addresses.push(address);
+      settle(family);
+      if (!pending.size) controller.abort();
+    }).then(() => finish(), finish);
+    return entry;
+  }
+  return async ({ url, stack }, signal) => {
+    if (signal.aborted) throw signal.reason;
+    if (!servers.has(url)) servers.set(url, start(url));
+    const entry = servers.get(url);
+    entry.consumers++;
+    try {
+      const result = await waitForResult(entry.rows.get(stack), signal);
+      if (result.error) throw result.error;
+      return result;
+    } finally {
+      if (!--entry.consumers) entry.controller.abort();
+    }
+  };
+}

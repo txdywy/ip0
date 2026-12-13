@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createProbeRunner } from "../public/probe-runner.js";
+import { createProbeRunner, createStunPool } from "../public/probe-runner.js";
 
 const shared = { url: "https://shared.test/", stack: "dual" };
 const v4 = { url: "https://v4.test/", stack: "IPv4" };
@@ -88,4 +88,45 @@ test("hedges from the original prefetch time and cancels a losing request", asyn
   mock.timers.tick(1);
   assert.equal((await result).provider, fallback);
   assert.equal(primarySignal.aborted, true);
+});
+
+test("one server shares ICE, answers either family first and cancels only the last subscription", async () => {
+  for (const [first, other] of [["IPv6", "IPv4"], ["IPv4", "IPv6"]]) {
+    let starts = 0, send, signal;
+    const query = createStunPool((url, abort, accept) => {
+      starts++;
+      signal = abort;
+      send = accept;
+      return new Promise(resolve => abort.addEventListener("abort", resolve));
+    });
+    const a = new AbortController(), b = new AbortController();
+    const answered = query({url: "stun:one", stack: first}, a.signal);
+    const pending = query({url: "stun:one", stack: other}, b.signal);
+    assert.equal(starts, 1);
+    send(first, "first");
+    assert.deepEqual((await answered).data, ["first"]);
+    a.abort();
+    assert.equal(signal.aborted, false);
+    send(other, "other");
+    assert.deepEqual((await pending).data, ["first", "other"]);
+    assert.ok(signal.aborted);
+  }
+});
+
+test("cancelling an ICE hedge does not cancel its sibling", async () => {
+  let send, signal;
+  const pool = createStunPool((url, abort, accept) => {
+    send = accept;
+    signal = abort;
+    return new Promise(resolve => abort.addEventListener("abort", resolve));
+  });
+  const a = new AbortController(), b = new AbortController();
+  const v4 = pool({url: "stun:one", stack: "IPv4"}, a.signal);
+  const v6 = pool({url: "stun:one", stack: "IPv6"}, b.signal);
+  a.abort();
+  await assert.rejects(v4, { name: "AbortError" });
+  assert.equal(signal.aborted, false);
+  send("IPv6", "2606:4700::1");
+  assert.deepEqual((await v6).data, ["2606:4700::1"]);
+  assert.ok(signal.aborted);
 });
