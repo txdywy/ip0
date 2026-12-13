@@ -129,7 +129,11 @@ test("versioned files are cached for good and the offline copy stays fresh", () 
     assert.equal(match[1], stem + "." + digest + "." + extension);
   }
   assert.match(block("/assets/*"), /Cache-Control: public, max-age=31536000, immutable/);
-  assert.match(block("/sw.js"), /Cache-Control: no-cache/);
+  const workerCache = block("/sw.js").match(/^  Cache-Control: (.+)$/m)[1].split(/,\s*/);
+  for (const directive of ["no-cache", "no-store", "private", "max-age=0", "must-revalidate"]) {
+    assert.ok(workerCache.includes(directive), `sw.js needs ${directive} on the custom domain`);
+  }
+  assert.ok(!workerCache.includes("immutable"));
   assert.match(block("/*"), /Strict-Transport-Security: max-age=\d+/);
 });
 
