@@ -20,10 +20,9 @@ export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
 export const googleWireQuery = "AAABAAABAAAAAAAAA28tbwZteWFkZHIBbAZnb29nbGUDY29tAAAQAAE";
 
-// myip.ipip.net only answers visitors in mainland China (abroad it returns 502), which is
-// fine for the domestic column; region: "cn" tells the health check not to expect it abroad.
+// CORS availability differs by region. Keep verifying the actual response for each runner.
 const ipip = { url: "https://myip.ipip.net/json", stack: "dual", geo: true, region: "cn", read: readIpip };
-const dnsGoogle = { url: `https://dns.google${googleEcho}`, stack: "dual", read: readGoogle };
+const dnsGoogle = { url: `https://dns.google${googleEcho}`, stack: "dual", kind: "subnet", read: readGoogle };
 
 
 function stun(host, port, family) {
@@ -66,18 +65,18 @@ export const probes = {
   google: {
     IPv4: [
       dnsGoogle,
-      { url: `https://8.8.8.8${googleEcho}`, stack: "IPv4", literal: true, read: readGoogle },
-      { url: `https://8.8.4.4${googleEcho}`, stack: "IPv4", literal: true, read: readGoogle },
+      { url: `https://8.8.8.8${googleEcho}`, stack: "IPv4", literal: true, kind: "subnet", read: readGoogle },
+      { url: `https://8.8.4.4${googleEcho}`, stack: "IPv4", literal: true, kind: "subnet", read: readGoogle },
     ],
     IPv6: [
       dnsGoogle,
       // dns64.dns.google only has AAAA records, so it always measures the IPv6 path.
-      { url: `https://dns64.dns.google${googleEcho}`, stack: "IPv6", read: readGoogle },
+      { url: `https://dns64.dns.google${googleEcho}`, stack: "IPv6", kind: "subnet", read: readGoogle },
       {
         url: `https://dns64.dns.google/dns-query?dns=${googleWireQuery}`,
         stack: "IPv6",
         request: "bytes",
-        read: readGoogleWire,
+        kind: "subnet", read: readGoogleWire,
       },
     ],
   },

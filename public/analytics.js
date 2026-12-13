@@ -4,7 +4,7 @@ const productionHome = "https://ip0.hackx64.eu.org/";
 const analyticsWaitMs = 2200;
 
 function loadAnalytics() {
-  if (location.href !== productionHome) return;
+  if (location.href !== productionHome || window.ip0Legacy) return;
   const referrer = document.referrer ? new URL(document.referrer) : null;
   const measurementId = "G-5NS52YJZNP";
   const dataLayer = window.dataLayer = window.dataLayer || [];
@@ -27,7 +27,7 @@ function loadAnalytics() {
   document.head.append(tag);
 }
 
-if (location.href === productionHome) {
+if (location.href === productionHome && !window.ip0Legacy) {
   // Prefer waiting until network diagnostics finish, but a slow probe must
   // not hold the normal homepage pageview indefinitely.
   function startAnalytics() {
@@ -37,5 +37,6 @@ if (location.href === productionHome) {
   }
 
   const deadline = setTimeout(startAnalytics, analyticsWaitMs);
-  document.addEventListener("ip0:measurements-done", startAnalytics, { once: true });
+  if (window.ip0MeasurementsDone) startAnalytics();
+  else document.addEventListener("ip0:measurements-done", startAnalytics, { once: true });
 }

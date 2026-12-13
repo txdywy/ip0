@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { reportText } from "../public/report.js";
+import { getAddress } from "../public/lib.js";
+
+function row(group, ip, family = "IPv4") {
+  return { group, family, round: 2, state: "success",
+    provider: { url: "https://example.test/" },
+    result: { ...getAddress(ip), latency: 20, extra: ["secret " + ip] },
+    geo: { text: "secret location" }, sample: { state: "changed" },
+    notes: ["secret note " + ip], compareNotes: [] };
+}
+const options = { round: 2, webrtcEnabled: true, busy: false };
+
+test("redaction builds a safe report from structured fields, with stable per-report aliases", () => {
+  const rows = [row("domestic", "8.8.4.4"), row("overseas", "8.8.8.8"),
+    row("google", "8.8.4.0/24"), row("webrtc", "8.8.4.4"),
+    row("webrtc", "2606:4700::a", "IPv6")];
+  const safe = reportText(rows, {...options, safe: true});
+  assert.doesNotMatch(safe, /secret|example|8\.8\.|2606|20 ms/);
+  assert.match(safe, /国内：地址1/);
+  assert.match(safe, /海外：地址2/);
+  assert.match(safe, /Google：网段3/);
+  assert.match(safe, /STUN 回显 地址1，与国内检测出口一致/);
+  assert.match(safe, /复测返回的地址已变化/);
+  const full = reportText(rows, options);
+  assert.match(full, /secret location/);
+  assert.match(full, /secret note 8\.8\.4\.4/);
+  assert.match(full, /20 ms/);
+});
+
+test("queued rows are omitted and lookup and repeat states remain explicit", () => {
+  const stale = {...row("aws", "9.9.9.9"), round: 1};
+  const current = {...row("domestic", "8.8.8.8"), geo: null, geoStatus: "正在查询归属地", sample: { state: "pending" }};
+  const pending = reportText([stale, current], options);
+  assert.match(pending, /AWS IPv4：本轮等待检测/);
+  assert.doesNotMatch(pending, /9\.9\.9\.9/);
+  assert.match(pending, /正在查询归属地.*正在复测/);
+  current.geoStatus = "归属地查询失败";
+  current.sample = { state: "failed" };
+  assert.match(reportText([current], options), /归属地查询失败.*复测失败/);
+});

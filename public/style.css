@@ -72,7 +72,16 @@ button:disabled { cursor: default; }
 .wrap { width: min(100% - 3rem, 72rem); margin-inline: auto; }
 
 .hero { background: var(--hero); color: var(--hero-ink); border-bottom: 4px solid var(--hero-line); }
-.hero-content { padding-block: 1.35rem 1.65rem; }
+.hero-content { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-block: 1.35rem 1.65rem; }
+.route-summary { display: flex; gap: 1.35rem; align-items: center; padding: .6rem 0; text-decoration: none; }
+.route-summary svg { width: 8rem; color: var(--hero-line); }
+.route-summary[data-route="different"] .route-alt { color: #96c5ff; }
+.route-summary:is([data-route="pending"], [data-route="unknown"]) svg { color: var(--hero-muted); stroke-dasharray: 4 4; }
+.route-summary small { display: block; color: var(--hero-muted); font-size: .85rem; }
+.route-summary strong { display: block; margin-top: .16rem; font-size: 1.4rem; }
+.route-arrow { color: var(--hero-line); font-size: 1.25rem; }
+.route-summary:hover strong { text-decoration: underline; text-underline-offset: .2em; }
+#verdict-title { scroll-margin-top: 2rem; }
 .wordmark { font: 800 1.5rem / 1 var(--mono); text-decoration: none; }
 .wordmark span { color: #71e1c4; }
 h1 { margin: .8rem 0 .35rem; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.15; letter-spacing: -.04em; }
@@ -87,13 +96,14 @@ h3 { font-size: 1rem; }
 .primary { padding: .65rem 1rem; border: 1px solid var(--accent); border-radius: .55rem; background: var(--accent); color: var(--card); font-weight: 650; }
 .primary:disabled { opacity: .65; }
 .secondary { padding: .65rem .9rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--card); color: var(--accent); font-weight: 650; }
+.details.sample-note[data-warning] { color: var(--warn-ink); }
 .copy-report { width: 100%; margin-bottom: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--card); color: var(--ink); font: .875rem / 1.5 var(--mono); }
 .toolbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .verdict { margin-bottom: 1.2rem; padding: .95rem 1.1rem; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: .8rem; background: var(--card); }
 .verdict h2 { margin-bottom: .55rem; }
-.verdict-lines { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; line-height: 1.55; }
+.verdict-lines { overflow-wrap: anywhere; display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; line-height: 1.55; }
 .verdict-lines li { display: flex; gap: .55rem; align-items: baseline; }
 .verdict-lines li::before { content: ""; flex-shrink: 0; width: .55rem; height: .55rem; border-radius: 50%; background: var(--chip-ink); transform: translateY(-.05rem); }
 .verdict-lines li:first-child { font-weight: 650; }
@@ -198,6 +208,7 @@ h3 { font-size: 1rem; }
 }
 
 @media (max-width: 53rem) {
+  .route-summary svg { display: none; }
   .results { grid-template-columns: 1fr; }
   .glance:not([hidden]) { display: grid; gap: .4rem; margin-bottom: .8rem; }
   .results:not(.compact) .ip { font-size: 1.5rem; }
@@ -205,9 +216,15 @@ h3 { font-size: 1rem; }
 
 @media (max-width: 32rem) {
   .wrap { width: calc(100% - 2rem); }
-  .hero-content { padding-block: 1rem 1.2rem; }
+  .hero-content { display: block; padding-block: 1rem .6rem; }
+  .hero p { display: none; }
+  .route-summary { gap: .6rem; min-height: 44px; }
+  .route-summary small, .route-summary strong { display: inline; font-size: .9rem; }
+  .route-summary strong { margin-left: .75rem; }
+  .route-arrow { font-size: 1rem; margin-left: auto; }
   .toolbar { flex-wrap: wrap; }
-  .toolbar-actions { justify-content: flex-start; }
+  .toolbar-actions { width: 100%; justify-content: flex-start; gap: .4rem; }
+  .toolbar-actions button { flex: 1; min-height: 44px; padding: .6rem .3rem; font-size: .875rem; }
 }
 
 /* Hover styles only where a pointer can hover; on touch screens they would stick after a tap. */

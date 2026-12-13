@@ -24,7 +24,7 @@ const types = {
 const unavailable = { status: 503, body: "fixture unavailable" };
 const json = (value) => ({ contentType: "application/json", body: JSON.stringify(value) });
 const txt = (value) => ({ contentType: "text/plain", body: value });
-const subnet = (value) => json({ Answer: [{ data: "edns0-client-subnet " + value }] });
+const subnet = (value) => json({ Status: 0, Answer: [{ type: 16, data: "edns0-client-subnet " + value }] });
 const sourceHeaders = (await readFile(new URL("_headers", publicDir), "utf8")).trim().split(/\n\n/).map((section) => {
   const [path, ...lines] = section.split("\n");
   const entries = lines.map((line) => {
@@ -188,6 +188,8 @@ test("retains the first sample when the exit changes and runs GA after sampling"
   await expect(page.locator("#overseas [data-ip]")).toHaveText("8.8.4.4");
   await expect(page.locator("#overseas [data-latency]")).toHaveAttribute("title", /复测返回的地址已变化/);
   await expect(page.locator("#overseas [data-latency-value]")).toHaveText(/^首次 \d+ ms$/);
+  await expect(page.locator("#overseas [data-sample-note]")).toHaveText(/复测返回的地址已变化/);
+  await expect(page.locator("#route-summary")).toHaveAttribute("data-route", "changed");
   await expect.poll(() => hits(analyticsPath)).toBe(1);
 });
 
@@ -257,13 +259,17 @@ test("completes and retries the main checks while a folded panel is still runnin
     await mainDone(page);
     await expect(page.locator("#overseas [data-ip]")).toHaveText("192.0.2.7");
     await expect(page.locator("#verdict-lines")).not.toContainText("AWS 与海外检测使用同一个出口");
+    await expect(page.locator("#aws [data-copy]").first()).toBeDisabled();
+    await expect(page.locator("#aws [data-status]").first()).toHaveText("本轮等待检测");
     expect(hits("1.1.1.1/cdn-cgi/trace")).toBe(1);
   } finally {
     release.resolve();
   }
   await expect(page.locator("#extra-count")).toHaveText("3 / 4 已取得");
   await expect(page.locator("#aws [data-ip]").first()).toHaveText("192.0.2.8");
-  await expect(page.locator("#verdict-lines")).toContainText("AWS 与国内、海外检测使用不同出口");
+  await expect(page.locator("#verdict-lines")).toContainText("特殊用途地址");
+  await expect(page.locator("#verdict-lines")).not.toContainText("AWS 与");
+  await expect(page.locator("#aws [data-copy]").first()).toBeEnabled();
   await page.locator("#extra-panel summary").click();
   await expect(page.locator("#aws .address").nth(1).locator("[data-status]")).toHaveText("IPv6 未验证");
   await expect(page.locator("#aws [data-geo-text]").first()).toHaveText("文档示例地址");
@@ -442,12 +448,13 @@ test("summarises the split and copies a plain-text report", async ({ context, pa
   expect(report).toContain("【IPv4】");
   expect(report).toContain("海外：8.8.4.4");
   expect(report).toContain("【诊断】");
-  await expect(page.locator("#copy-all")).toHaveText("复制结果", { timeout: 3000 });
+  await expect(page.locator("#copy-all")).toHaveText("复制全部", { timeout: 3000 });
 });
 
 
 test("reports the observed IPv6 STUN result and offers manual copying", async ({ context, page }) => {
-  await useFixtures(context, undefined, "2001:db8::2");
+  await useFixtures(context, ({ hostname }) => hostname === "api6.ipify.org"
+    ? json({ ip: "2606:4700::2" }) : undefined, "2606:4700::2");
   await context.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("denied"); } } });
   });
@@ -466,12 +473,12 @@ test("reports the observed IPv6 STUN result and offers manual copying", async ({
   const lines = page.locator("#verdict-lines li");
   await expect(lines.filter({ hasText: "WebRTC" })).toHaveText([
     "WebRTC IPv4 未验证：未取得 STUN 回显",
-    "WebRTC IPv6 STUN 回显 2001:db8::2，与海外检测出口一致",
+    "WebRTC IPv6 STUN 回显 2606:4700::2，与海外检测出口一致",
   ]);
   await page.locator("#copy-all").click();
   const report = page.getByRole("textbox", { name: "检测报告" });
   await expect(report).toBeFocused();
-  await expect(report).toHaveValue(/WebRTC IPv6 STUN 回显 2001:db8::2/);
+  await expect(report).toHaveValue(/WebRTC IPv6 STUN 回显 2606:4700::2/);
 });
 
 test("backs off a rate-limited location provider until Retry-After expires", async ({ context, page }) => {
@@ -607,7 +614,7 @@ test("shows the loading screen with real progress before styles and scripts arri
   const boot = page.locator("#boot");
   await expect(boot).toBeVisible();
   await expect(page.locator("#boot-step")).toContainText("正在加载样式");
-  await expect(page.locator("#boot-step")).toContainText("/ 5");
+  await expect(page.locator("#boot-step")).toContainText("/ 6");
   await expect(page.locator("h1")).toBeHidden();
   gate.resolve();
   await expect(boot).toHaveCount(0);
@@ -621,6 +628,8 @@ test("explains an outdated browser instead of loading forever", async ({ context
   // Without replaceChildren the inline script treats the browser as too old for the page modules.
   await page.addInitScript(() => delete Element.prototype.replaceChildren);
   await open(page);
+  await page.waitForTimeout(800); // Includes the 160 + 400 ms normal fade-out.
+  await expect(page.locator(".address")).toHaveCount(0);
   await expect(page.locator("#boot-title")).toHaveText("当前浏览器版本过旧");
   await expect(page.locator("#boot-step")).toHaveText("请升级浏览器，或改用新版 Chrome、Edge、Safari、Firefox 打开。");
   await expect(page.locator("#boot-fill")).toBeHidden();
@@ -699,7 +708,10 @@ test.describe("repeat visits", () => {
     await expect.poll(() => page.evaluate(async () => {
       const cache = await caches.open("ip0-shell");
       const keys = (await cache.keys()).map((request) => new URL(request.url));
-      return keys.some((url) => url.pathname === "/") && keys.filter((url) => /^\/assets\/[a-z-]+\.[0-9a-f]{10}\.(?:js|css)$/.test(url.pathname)).length === 6;
+      const assets = [...document.querySelectorAll('link[href*="/assets/"], script[src*="/assets/"]')]
+        .map(el => el.href || el.src);
+      return keys.some(url => url.pathname === "/") && assets.length >= 7
+        && assets.every(href => keys.some(key => key.href === href));
     })).toBe(true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -786,7 +798,7 @@ test("only the two native speed cards remain, with no provider traffic on expans
   const mlab = page.locator('[data-speed-engine="ndt7"]');
   await mlab.locator("[data-speed-start]").evaluate(button => button.click());
   await expect(mlab.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v6.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v7.js")).toBe(0);
   await expect(page.locator('[data-speed-engine="librespeed"], [data-speed-engine="ookla"]')).toHaveCount(0);
   await expect(page.locator('[href*="openspeedtest.com"], #ookla-speed-card')).toHaveCount(0);
   await expect(page.locator(".speed-tests iframe")).toHaveCount(0);
@@ -1202,7 +1214,7 @@ test("a stalled speed module or SDK can be retried in place without starting lat
 test("NDT7 keeps measured values when the run hits its time limit", async ({ context, page }) => {
   await useFixtures(context);
   // A download sample arrives, then the upload never finishes.
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v7.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = () => {
       postMessage({status:"正在测试下载…"});
@@ -1236,11 +1248,11 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
     window.Worker = class extends OriginalWorker {
       constructor(url, ...args) {
         super(url, ...args);
-        if (String(url).includes("ip0-worker-v6.js")) window.fixtureNdtWorker = this;
+        if (String(url).includes("ip0-worker-v7.js")) window.fixtureNdtWorker = this;
       }
     };
   });
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v7.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: `onmessage = ({ data }) => postMessage(data ?? {status:"正在选择 M-Lab 节点…"});`,
   }));
@@ -1252,7 +1264,7 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   const start = card.getByRole("button", { name: "同意并开始测速" });
   await expect(start).toHaveAccessibleDescription(/M-Lab 会收集并公开本次的公网 IP 和测量结果/);
   await expect(card.getByRole("checkbox")).toHaveCount(0);
-  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v6.js")).toBe(0);
+  expect(hits("ip0.hackx64.eu.org/vendor/ndt7-0.1.5/ip0-worker-v7.js")).toBe(0);
   await start.evaluate(button => button.click());
   await expect(card.locator("[data-speed-status]")).toHaveText("阅读数据说明后，可同意并开始。");
   await start.click();
@@ -1356,7 +1368,7 @@ test("Cloudflare speed test runs without Object.hasOwn and recovers from a faile
 test("NDT7 explains an unsupported browser, and its estimate note and wording follow the result", async ({ context, page }) => {
   await useFixtures(context);
   let mode = "unsupported";
-  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v6.js", (route) => route.fulfill({
+  await context.route("**/vendor/ndt7-0.1.5/ip0-worker-v7.js", (route) => route.fulfill({
     contentType: "text/javascript",
     body: mode === "unsupported"
       ? `onmessage = () => postMessage({ done: true, unsupported: true, metrics: {}, partial: true });`
@@ -1386,4 +1398,96 @@ test("NDT7 explains an unsupported browser, and its estimate note and wording fo
   await page.keyboard.press("Enter");
   await expect(card.locator("[data-speed-status]")).toHaveText("已停止");
   await expect(card.locator("[data-speed-upload-note]")).toBeHidden();
+});
+
+test("a single-address source rejects CIDR and special-use addresses cannot establish a public exit", async ({ context, page }) => {
+  const hits = await useFixtures(context, ({ hostname }) => {
+    if (hostname === "api.ipify.org") return json({ ip: "45.76.10.0/24" });
+    if (hostname === "api-ipv4.ip.sb" || hostname === "uapis.cn") return json({ ip: "198.18.0.7" });
+  });
+  await open(page);
+  await mainDone(page);
+  expect(hits("api-ipv4.ip.sb/jsonip")).toBeGreaterThan(0);
+  await expect(page.locator("#overseas [data-ip]")).toHaveText("198.18.0.7");
+  await expect(page.locator("#verdict-lines")).toContainText("无法判断公网出口");
+  await expect(page.locator("#route-summary")).toHaveAttribute("data-route", "unknown");
+  await expect(page.locator("#google [data-details]")).not.toContainText("出口");
+  expect(hits("ipwho.is/198.18.0.7")).toBe(0);
+});
+
+test("reports the first IPv6 candidate, avoids extra lookups and wraps long addresses", async ({ context, page }) => {
+  const long = "2606:4700:abcd:1234:5678:90ab:cdef:1234";
+  const hits = await useFixtures(context);
+  await page.addInitScript((address) => {
+    let connections = 0;
+    window.RTCPeerConnection = class extends EventTarget {
+      constructor() { super(); this.index = ++connections; }
+      close() {}
+      createDataChannel() {}
+      async createOffer() { return {}; }
+      async setLocalDescription() {
+        if (this.index === 1) this.dispatchEvent(Object.assign(new Event("icecandidate"), {
+          candidate: { type: "srflx", address },
+        }));
+        this.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: null }));
+      }
+    };
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  }, long);
+  await open(page);
+  await mainDone(page);
+  await page.locator("#extra-panel summary").click();
+  await page.locator("#enable-webrtc").click();
+  await expect(page.locator("#webrtc [data-ip]").last()).toHaveText(long);
+  await expect(page.locator("#verdict-lines")).toContainText(long);
+  expect(hits("ipwho.is/" + encodeURIComponent(long))).toBe(0);
+  for (const width of [320, 360, 375, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.locator("#copy-safe").click();
+  const safe = await page.locator("#copy-report").inputValue();
+  expect(safe).toContain("脱敏");
+  expect(safe).not.toMatch(/2606:|2001:|(?:\d+\.){3}\d+|美国|Example|\.org| ms/);
+  const alias = safe.match(/WebRTC IPv6：(地址\d+)/)[1];
+  expect(safe).toContain("WebRTC IPv6 STUN 回显 " + alias);
+  await page.locator("#copy-all").click();
+  await expect(page.locator("#copy-report")).toHaveValue(new RegExp(long));
+});
+
+test("a stalled local analytics script cannot block diagnosis or lose the measurement event", async ({ context, page }) => {
+  const hits = await useFixtures(context);
+  const gate = Promise.withResolvers();
+  await context.route(/\/assets\/analytics\.[a-f0-9]+\.js$/, async route => {
+    await gate.promise;
+    await route.fallback();
+  });
+  try {
+    await page.goto(origin + "/", { waitUntil: "commit" });
+    await mainDone(page);
+    await expect(page.locator("#boot")).toHaveCount(0);
+    await expect(page.locator("#route-summary")).toHaveAttribute("data-route", "different");
+    await page.waitForFunction(() => window.ip0MeasurementsDone);
+    expect(hits(analyticsPath)).toBe(0);
+  } finally { gate.resolve(); }
+  await expect.poll(() => hits(analyticsPath)).toBe(1);
+});
+
+test("request failures cannot be explained away as a fast Cloudflare line", async ({ context, page }) => {
+  await useFixtures(context);
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: fakeCloudflare({ download: 2e6, upload: 2e6, latency: 4, jitter: 1 },
+      [{ bps: 2e6, duration: 400 }]).replace("this.onFinish(results)", '(this.onError("503"), this.onFinish(results))'),
+  }));
+  await open(page);
+  await mainDone(page);
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  await card.locator("summary").click();
+  await card.locator("[data-speed-start]").click();
+  await page.waitForFunction(() => window.fixtureSpeed);
+  await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect(card.locator("[data-speed-status]")).toHaveText(/部分请求失败/);
+  await expect(card.locator('[data-speed-value="download"]')).toHaveText("2");
+  await expect(card.locator("[data-speed-badge]")).toContainText("部分");
 });

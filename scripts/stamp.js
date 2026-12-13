@@ -13,12 +13,23 @@ const stampName = (name, content) => name.replace(/\.(js|css)$/, (_, ext) => "."
 export function stamp({ write = false } = {}) {
   const fingerprint = {};
   const output = {};
+  // Preserve the upstream distribution and existing worker URLs. In the
+  // v7 driver only, return a distinct nonzero code for both watchdogs.
+  const ndt = "vendor/ndt7-0.1.5/";
+  const driver = read(ndt + "ndt7.js");
+  const watchdog = /setTimeout\(\(\) => worker\.resolve\(0\), (10000|12000)\)/g;
+  if (driver.match(watchdog)?.length !== 2) throw new Error("Review NDT7 timeout handling after the SDK update");
+  output[ndt + "ndt7-ip0-v7.js"] =
+    "// Modified by ip0: a connection or measurement timeout returns 3. See scripts/stamp.js.\n" +
+    driver.replace(watchdog, "setTimeout(() => worker.resolve(3), $1)");
+
   const plan = [
     ["lib.js", []],
     ["endpoints.js", ["lib.js"]],
     ["probe-runner.js", []],
+    ["report.js", ["lib.js", "endpoints.js"]],
     ["speed.js", ["lib.js"]],
-    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js", "speed.js"]],
+    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js", "speed.js", "report.js"]],
     ["style.css", []],
     ["analytics.js", []],
   ];

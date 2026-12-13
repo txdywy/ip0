@@ -1,6 +1,7 @@
 import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
-import { cleanParts, contains, countryCode, diagnose, flagEmoji, formatPlace, getAddress, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
-import { createProbeRunner } from "./probe-runner.js";
+import { cleanParts, contains, countryCode, echoAddress, flagEmoji, formatPlace, isDnsMessage, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
+import { createProbeRunner, createStunPool } from "./probe-runner.js";
+import { hostOf, notesFor, reportText, sampleDescriptions, verdictFor } from "./report.js";
 
 const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
@@ -16,8 +17,11 @@ const ipv6Count = document.querySelector("#ipv6-count");
 const extraCount = document.querySelector("#extra-count");
 const rowTemplate = document.querySelector("#address-row");
 const verdictList = document.querySelector("#verdict-lines");
+const routeSummary = document.querySelector("#route-summary");
+const routingText = { pending: "正在检测", unknown: "暂无法判断", same: "出口一致", different: "出口不同", changed: "复测有变化" };
 const glance = document.querySelector("#glance");
 const copyAll = document.querySelector("#copy-all");
+const copySafe = document.querySelector("#copy-safe");
 const copyReport = document.querySelector("#copy-report");
 const copyFeedback = document.querySelector("#copy-feedback");
 const enableWebrtc = document.querySelector("#enable-webrtc");
@@ -130,8 +134,7 @@ async function requestFrame(url, signal) {
 const stunTimeoutMs = 5000;
 
 // Gather server-reflexive candidates: the public address a STUN server saw over UDP.
-// Returns as soon as an address of the wanted family arrives.
-function requestStun(url, signal, family) {
+function requestStun(url, signal, accept) {
   return new Promise((resolve, reject) => {
     let connection;
     try {
@@ -140,7 +143,6 @@ function requestStun(url, signal, family) {
       reject(new Error("浏览器不支持或禁用了 WebRTC"));
       return;
     }
-    const addresses = new Set();
     let done = false;
     let timer;
     function finish(error) {
@@ -150,7 +152,7 @@ function requestStun(url, signal, family) {
       signal?.removeEventListener("abort", onAbort);
       connection.close();
       if (error) reject(error);
-      else resolve([...addresses]);
+      else resolve();
     }
     function onAbort() {
       finish(signal.reason);
@@ -163,8 +165,8 @@ function requestStun(url, signal, family) {
       const type = candidate.type ?? fields[fields.indexOf("typ") + 1];
       const address = candidate.address ?? fields[4];
       if (type === "srflx" && address) {
-        addresses.add(address);
-        if (getAddress(address)?.family === family) finish();
+        const candidateIP = echoAddress({}, address);
+        if (candidateIP) accept(candidateIP.family, candidateIP.ip);
       }
     });
     connection.addEventListener("icegatheringstatechange", () => {
@@ -202,11 +204,10 @@ const requesters = {
   async bytes(url, signal) {
     const response = await fetch(url, { ...fetchOptions, signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!isDnsMessage(response)) throw new Error("DNS 响应类型异常");
     return new Uint8Array(await response.arrayBuffer());
   },
 };
-
-const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
 
 // STUN URLs cannot be opened in a tab, so they are shown without a link.
 function setSource(source, provider) {
@@ -262,11 +263,6 @@ async function request(provider, signal) {
   const prefetched = takeEarly(provider);
   if (prefetched) return useEarly(provider, prefetched, signal);
   if (provider.request === "frame" || provider.request === "jsonp") return requestFrame(provider.url, signal);
-  if (provider.request === "stun") {
-    const started = performance.now();
-    const data = await requestStun(provider.url, signal, provider.stack);
-    return { data, ms: Math.round(performance.now() - started) };
-  }
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal?.addEventListener("abort", cancel, { once: true });
@@ -290,13 +286,14 @@ async function request(provider, signal) {
 
 function readAddress(provider, data) {
   const { ip, details, extra } = provider.read(data);
-  const address = getAddress(ip);
+  const address = echoAddress(provider, ip);
   if (!address) throw new Error("无有效 IP");
   return { ...address, details: cleanParts(details), extra: cleanParts(extra) };
 }
 
-async function fetchAddress(provider, signal) {
-  const { data, ms, repeat, dispose } = await request(provider, signal);
+async function fetchAddress(provider, signal, stun) {
+  const { data, ms, repeat, dispose } = await (provider.request === "stun"
+    ? stun(provider, signal) : request(provider, signal));
   try {
     return { ...readAddress(provider, data), latency: ms, repeat, dispose };
   } catch (error) {
@@ -326,6 +323,31 @@ const geoCacheLimit = 64;
 const geoCache = new Map();
 const pendingGeo = new Map();
 const geoCooldown = new Map();
+const geoQueue = [];
+let geoRequests = 0;
+const maxGeoRequests = 3;
+
+// Queued lookups recheck the cooldown before making a request. Only provider
+// deadlines survive a reload in this tab, never addresses or responses.
+function cooldownFor(host) {
+  if (!geoCooldown.has(host)) {
+    let until = 0;
+    try { until = Number(sessionStorage.getItem("ip0:retry:" + host)) || 0; } catch {}
+    geoCooldown.set(host, until);
+  }
+  return geoCooldown.get(host);
+}
+
+async function queuedGeo(ip) {
+  if (geoRequests >= maxGeoRequests) await new Promise(resolve => geoQueue.push(resolve));
+  else geoRequests++;
+  try {
+    return await fetchGeo(ip);
+  } finally {
+    if (geoQueue.length) geoQueue.shift()();
+    else geoRequests--;
+  }
+}
 
 function clearLegacyGeoStorage() {
   try {
@@ -340,7 +362,7 @@ function clearLegacyGeoStorage() {
 
 async function fetchGeo(ip) {
   for (const provider of geoProviders) {
-    if (geoCooldown.get(provider.host) > Date.now()) continue;
+    if (cooldownFor(provider.host) > Date.now()) continue;
     try {
       const { data } = await request({ url: provider.url(ip) });
       const { code, place, network } = provider.read(data);
@@ -356,7 +378,10 @@ async function fetchGeo(ip) {
         const fallback = provider.host === "ipapi.is"
           ? error.status === 403 ? now + geoTtlMs : (Math.floor(now / geoTtlMs) + 1) * geoTtlMs
           : now + 60 * 60 * 1000;
-        geoCooldown.set(provider.host, retryAt > now ? retryAt : fallback);
+        const until = Number.isFinite(retryAt) && retryAt > now ? retryAt : fallback;
+        const deadline = Math.max(cooldownFor(provider.host), until);
+        geoCooldown.set(provider.host, deadline);
+        try { sessionStorage.setItem("ip0:retry:" + provider.host, String(deadline)); } catch {}
       }
     }
   }
@@ -371,7 +396,7 @@ async function lookupGeo(ip) {
   const stored = geoCache.get(ip);
   if (stored) return stored.info;
   if (!pendingGeo.has(ip)) {
-    const lookup = fetchGeo(ip).then((info) => {
+    const lookup = queuedGeo(ip).then((info) => {
       if (info) {
         if (geoCache.size >= geoCacheLimit) geoCache.delete(geoCache.keys().next().value);
         geoCache.set(ip, { info, expiresAt: Date.now() + geoTtlMs });
@@ -390,8 +415,12 @@ async function showGeo(probe) {
   const source = row.querySelector("[data-geo-source]");
   const flag = row.querySelector("[data-flag]");
   geo.hidden = false;
+  if (probe.group === "webrtc") {
+    geo.hidden = true;
+    return;
+  }
   // Private and special-purpose ranges have no meaningful location to look up.
-  const reserved = reservedLabel(result);
+  const reserved = probe.special;
   if (reserved) {
     flag.textContent = "";
     text.textContent = reserved;
@@ -413,7 +442,8 @@ async function showGeo(probe) {
   }
   geo.dataset.loading = "";
   flag.textContent = "";
-  text.textContent = "正在查询归属地";
+  probe.geoStatus = "正在查询归属地";
+  text.textContent = probe.geoStatus;
   source.textContent = "";
   const info = await lookupGeo(result.ip.split("/")[0]);
   if (probe.result !== result) return;
@@ -421,24 +451,25 @@ async function showGeo(probe) {
   flag.textContent = prepareFlag(info?.flag ?? "");
   text.textContent = info ? `${result.prefix === undefined ? "" : "网段 "}${info.text}` : "归属地查询失败";
   source.textContent = info?.host ?? "";
+  probe.geoStatus = info ? "" : "归属地查询失败";
   probe.geo = info;
   renderGlance();
 }
 
 function showNotes(probe) {
   const details = probe.row.querySelector("[data-details]");
-  const notes = [...(probe.result?.extra ?? []), ...probe.notes, ...probe.compareNotes];
-  details.textContent = notes.join("；");
-  details.hidden = notes.length === 0;
+  details.textContent = notesFor(probe);
+  details.hidden = !details.textContent;
 }
 
-const sampleDescriptions = {
-  pending: "正在复测",
-  skipped: "此端点只测一次",
-  failed: "复测失败",
-  changed: "复测返回的地址已变化",
-  matched: "复测回显与首次一致",
-};
+function setSample(probe, sample) {
+  probe.sample = sample;
+  const note = probe.row.querySelector("[data-sample-note]");
+  const warning = sample.state === "changed" || sample.state === "failed";
+  note.hidden = !warning;
+  note.toggleAttribute("data-warning", warning);
+  note.textContent = warning ? sampleDescriptions[sample.state] + "，仅显示首次结果" : "";
+}
 
 function setLatency(element, first, sample = { state: "pending" }) {
   element.hidden = first === undefined;
@@ -508,11 +539,15 @@ async function testProbe(probe, race, round, onDone) {
   probe.round = round;
   probe.result = null;
   probe.geo = null;
+  probe.geoStatus = "";
+  probe.special = "";
+  probe.failure = "";
   probe.provider = null;
+  setSample(probe, { state: "pending" });
   probe.notes = [];
   probe.compareNotes = [];
   showNotes(probe);
-  row.dataset.state = "loading";
+  probe.state = row.dataset.state = "loading";
   renderVerdict();
   card.dataset.busy = "";
   readout.textContent = "";
@@ -524,6 +559,7 @@ async function testProbe(probe, race, round, onDone) {
   const started = performance.now();
   let label = "";
   const tick = () => {
+    if (round !== currentRound) return;
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     setStatus(status, `${label}检测中 ${seconds} s`, "loading");
   };
@@ -532,23 +568,24 @@ async function testProbe(probe, race, round, onDone) {
 
   try {
     const outcome = await race(probe, (index, provider) => {
+      if (round !== currentRound) return;
       setSource(source, provider);
       label = index ? `备用 ${index}/${providers.length - 1} · ` : "";
       tick();
     });
     stopTicker(tick);
+    if (round !== currentRound) {
+      outcome.result?.dispose?.();
+      return false;
+    }
     const kind = group === "google" ? "网段" : " IP";
 
     if (!outcome.result) {
-      row.dataset.state = "error";
+      probe.state = row.dataset.state = "error";
       readout.textContent = "—";
-      if (group === "webrtc") {
-        setStatus(status, "未验证", "error");
-      } else if (group === "aws" && probe.family === "IPv6" && outcome.failures.get(0)?.family === "IPv4") {
-        setStatus(status, "IPv6 未验证");
-      } else {
-        setStatus(status, `未测到${kind}`, "error");
-      }
+      const mismatch = group === "aws" && probe.family === "IPv6" && outcome.failures.get(0)?.family === "IPv4";
+      probe.failure = group === "webrtc" ? "未验证" : mismatch ? "IPv6 未验证" : "未测到" + kind;
+      setStatus(status, probe.failure, mismatch ? "" : "error");
       probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index)?.message ?? "未响应"}）`);
       showNotes(probe);
       renderVerdict();
@@ -560,11 +597,13 @@ async function testProbe(probe, race, round, onDone) {
     probe.geoFromProbe = provider.geo ? hostOf(provider) : "";
     setSource(source, provider);
     probe.provider = provider;
-    row.dataset.state = "success";
+    probe.state = row.dataset.state = "success";
+    probe.special = reservedLabel(result);
     row.dataset.fresh = "";
     setTimeout(() => delete row.dataset.fresh, 400);
     readout.textContent = result.ip;
-    setStatus(status, index ? `备用端点取得${kind}` : `已取得${kind}`, "success");
+    if (probe.special) setStatus(status, "特殊用途地址", "partial");
+    else setStatus(status, index ? `备用端点取得${kind}` : `已取得${kind}`, "success");
     copy.disabled = false;
     probe.notes = fallbackNotes(outcome, providers);
     showNotes(probe);
@@ -572,7 +611,10 @@ async function testProbe(probe, race, round, onDone) {
     setLatency(latency, result.latency);
     void showGeo(probe);
     measurement = measureAgain(provider, result, sampling.signal).then((sample) => {
-      if (probe.result === result) setLatency(latency, result.latency, sample);
+      if (probe.result !== result || round !== currentRound) return;
+      setSample(probe, sample);
+      setLatency(latency, result.latency, sample);
+      if (sample.state === "changed") renderVerdict();
     });
     return true;
   } finally {
@@ -581,7 +623,10 @@ async function testProbe(probe, race, round, onDone) {
     void Promise.resolve(measurement).finally(() => {
       if (probe.sampling === sampling) probe.sampling = null;
       activeProbes -= 1;
-      if (activeProbes === 0) document.dispatchEvent(new Event("ip0:measurements-done"));
+      if (activeProbes === 0) {
+        window.ip0MeasurementsDone = true;
+        document.dispatchEvent(new Event("ip0:measurements-done"));
+      }
     });
     onDone();
   }
@@ -589,8 +634,8 @@ async function testProbe(probe, race, round, onDone) {
 
 // Google only reveals a subnet, so say which full address from the other columns it covers.
 function compareGoogle(probes) {
-  for (const google of probes.filter((probe) => probe.group === "google" && probe.result)) {
-    const peers = probes.filter((probe) => ["domestic", "overseas"].includes(probe.group) && probe.family === google.family && probe.result);
+  for (const google of probes.filter((probe) => probe.group === "google" && probe.result && !probe.special)) {
+    const peers = probes.filter((probe) => ["domestic", "overseas"].includes(probe.group) && probe.family === google.family && probe.result && !probe.special);
     const matches = peers.filter((peer) => contains(google.result, peer.result));
     if (matches.length) {
       google.compareNotes = matches.map((peer) => `${groups[peer.group]}出口落在此网段`);
@@ -662,7 +707,8 @@ function updateControls() {
 
 function checkRows(rows, panel, round, onDone = () => {}) {
   const starts = new Map([...early].map(([url, { started }]) => [url, started]));
-  const race = createProbeRunner(fetchAddress, hedgeMs, (provider) => {
+  const stun = createStunPool(requestStun);
+  const race = createProbeRunner((provider, signal) => fetchAddress(provider, signal, stun), hedgeMs, (provider) => {
     const started = starts.get(provider.url);
     return started === undefined ? 0 : performance.now() - started;
   });
@@ -683,7 +729,8 @@ async function runMainChecks(round) {
   progress.dataset.state = "running";
   summary.textContent = "正在检测";
   summaryProgress.textContent = ` · 已完成 0 / ${mainRows.length}`;
-  const started = performance.now();
+  const started = Math.min(performance.now(), ...mainRows.map(({ providers }) =>
+    early.get(providers[0].url)?.started ?? Infinity));
   try {
     await checkRows(mainRows, "main", round, markFinished);
     updateMainSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
@@ -725,7 +772,23 @@ async function runExtraChecks(round) {
 function runChecks(firstRun = false) {
   if (panelBusy("main")) return;
   const round = ++currentRound;
-  resetCopy(copyAll, copyReport);
+  resetReports();
+  if (panelBusy("extra")) {
+    // Old requests may drain in the background; remove every stale readout now.
+    for (const p of visibleExtraRows()) {
+      const { row } = p;
+      p.result = null;
+      p.sampling?.abort();
+      const button = row.querySelector("[data-copy]");
+      resetCopy(button, row.querySelector(".copy-address"));
+      button.disabled = true;
+      row.dataset.state = "idle";
+      row.querySelector("[data-ip]").textContent = "—";
+      setStatus(row.querySelector("[data-status]"), "本轮等待检测");
+      for (const el of row.querySelectorAll("[data-geo],[data-details],[data-latency],[data-sample-note]")) el.hidden = true;
+      row.querySelector("[data-source]").textContent = "—";
+    }
+  }
   extraRoundRequested = round;
   void runMainChecks(round);
   // On page load the folded panel (sandbox iframes, WebRTC) is set up one task later, so the
@@ -739,7 +802,7 @@ async function retryCard(card, button) {
   const panel = panelFor(card);
   if (runningPanels.has(panel) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled)) return;
   const rows = addressRows.filter((probe) => card.contains(probe.row));
-  resetCopy(copyAll, copyReport);
+  resetReports();
   retryingCards.add(card);
   if (panel === "main") {
     summary.textContent = "正在重新检测…";
@@ -795,14 +858,12 @@ const glanceGroups = ["domestic", "overseas", "google"];
 const glanceItems = new Map();
 
 function renderVerdict() {
-  const rowsFor = (family) => Object.fromEntries(addressRows
-    .filter((probe) => probe.family === family)
-    .map((probe) => [probe.group, {
-      state: probe.round === currentRound ? probe.row.dataset.state : "idle",
-      result: probe.round === currentRound ? probe.result : null,
-      literalHost: probe.provider?.literal ? hostOf(probe.provider) : "",
-    }]));
-  const lines = diagnose(rowsFor("IPv4"), rowsFor("IPv6"));
+  const lines = verdictFor(addressRows, currentRound);
+  const route = lines[0].route ?? "unknown";
+  if (routeSummary.dataset.route !== route) {
+    routeSummary.dataset.route = route;
+    routeSummary.querySelector("strong").textContent = routingText[route];
+  }
   // The list is a polite live region: touch only the lines that changed, so a screen reader
   // announces each new finding once instead of re-reading the whole diagnosis.
   const items = verdictList.children;
@@ -845,44 +906,9 @@ function renderGlance() {
   }
 }
 
-// A plain-text report of every row, for sharing when asking for help.
-function reportText() {
-  const lines = [`ip0 出口 IP 检测 · ${new Date().toLocaleString("zh-CN", { hour12: false })}`];
-  if (panelBusy("main") || panelBusy("extra")) lines.push("检测仍在进行，以下是当前结果。");
-  const sections = [
-    ["IPv4", mainRows.filter((probe) => probe.family === "IPv4")],
-    ["IPv6", mainRows.filter((probe) => probe.family === "IPv6")],
-    ["更多检测", extraRows],
-  ];
-  for (const [title, rows] of sections) {
-    lines.push("", `【${title}】`);
-    for (const probe of rows) {
-      const name = `${groups[probe.group]}${title === "更多检测" ? ` ${probe.family}` : ""}`;
-      if (probe.group === "webrtc" && !webrtcEnabled) {
-        lines.push(`${name}：未启用`);
-        continue;
-      }
-      if (probe.round !== currentRound) {
-        lines.push(`${name}：本轮等待检测`);
-        continue;
-      }
-      if (!probe.result) {
-        const status = probe.row.dataset.state === "loading" ? "检测中" : probe.row.querySelector("[data-status]").textContent;
-        lines.push(`${name}：${status}`);
-      } else {
-        const geo = probe.geo ? ` ${probe.geo.flag ? probe.geo.flag + " " : ""}${probe.geo.text}` : "";
-        const latency = ["[data-latency-value]", "[data-latency-first]"]
-          .map((selector) => probe.row.querySelector(selector).textContent).filter(Boolean).join("，");
-        lines.push(`${name}：${probe.result.ip}${geo}（${hostOf(probe.provider)}${latency ? `，${latency}` : ""}）`);
-      }
-      const notes = probe.row.querySelector("[data-details]").textContent;
-      if (notes) lines.push(`  ${notes}`);
-    }
-  }
-  const verdict = [...verdictList.children].map((item) => `· ${item.textContent}`);
-  if (verdict.length) lines.push("", "【诊断】", ...verdict);
-  lines.push("", location.origin + "/");
-  return lines.join("\n");
+function resetReports() {
+  for (const button of [copyAll, copySafe]) resetCopy(button, copyReport);
+  copyFeedback.textContent = "";
 }
 
 const retryIcon = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.6 2.4v3.1h-3.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -910,31 +936,17 @@ function addAddressRow(group, family, providers) {
   row.querySelector("[data-family]").textContent = family;
   const button = row.querySelector("[data-copy]");
   button.setAttribute("aria-label", `复制${groups[group]} ${family}`);
-  const readout = row.querySelector("[data-ip]");
   const field = row.querySelector(".copy-address");
   field.setAttribute("aria-label", `${groups[group]} ${family} 手动复制`);
+  const probe = { row, group, family, providers };
   button.addEventListener("click", () => {
-    void copyText(button, readout.textContent, field);
+    if (probe.round === currentRound && probe.result) void copyText(button, probe.result.ip, field);
   });
   card.querySelector("[data-slot]").append(row);
   addRetryButton(card);
-  return { row, group, family, providers };
+  return probe;
 }
 
-const addressRows = Object.entries(probes).flatMap(([group, families]) =>
-  Object.entries(families).map(([family, providers]) => addAddressRow(group, family, providers)),
-);
-const mainRows = addressRows.filter((probe) => !extraGroups.includes(probe.group));
-const extraRows = addressRows.filter((probe) => extraGroups.includes(probe.group));
-
-renderVerdict();
-glance.hidden = false;
-copyAll.addEventListener("click", () => {
-  void copyText(copyAll, reportText(), copyReport);
-});
-// The first localStorage access can wait on disk; nothing depends on this cleanup.
-if ("requestIdleCallback" in window) requestIdleCallback(clearLegacyGeoStorage, { timeout: 3000 });
-else setTimeout(clearLegacyGeoStorage, 1000);
 // Apple and Android draw flag emoji natively; elsewhere (mostly Windows) the 78 KB
 // Twemoji flag font is enabled. A flag drawn in colour has strongly red pixels for 🇨🇳.
 function needsFlagFont() {
@@ -964,89 +976,118 @@ function prepareFlag(emoji) {
   return emoji;
 }
 
-enableWebrtc.addEventListener("click", () => {
-  webrtcEnabled = true;
-  // Hiding the focused button would drop focus to <body>; continue from the card heading.
-  if (document.activeElement === enableWebrtc) {
-    const heading = document.querySelector("#webrtc-title");
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
-  }
-  enableWebrtc.hidden = true;
-  webrtcPending = true;
-  startQueuedExtra();
-}, { once: true });
-// Fetch the controls only after someone opens a card. Starting a test is
-// still a separate action; a retry only recovers the controls.
-const loadSpeed = retryableModule((suffix) => import("./speed.js" + suffix));
-const speedCards = [...document.querySelectorAll("[data-speed-engine]")].map((card) => {
-  const status = card.querySelector("[data-speed-status]");
-  return { card, status, readyText: status.textContent, retry: card.querySelector("[data-speed-retry]") };
-});
-let speedState = "idle";
-async function prepareSpeed() {
-  if (speedState === "ready" || speedState === "loading") return;
-  speedState = "loading";
-  for (const { status, retry } of speedCards) {
-    status.textContent = "正在加载测速组件…";
-    retry.setAttribute("aria-disabled", "true");
-  }
-  let failure;
-  try {
-    (await loadSpeed()).initSpeed();
-    speedState = "ready";
-  } catch (error) {
-    failure = error;
-    speedState = "failed";
-  }
-  for (const { card, status, readyText, retry } of speedCards) {
-    retry.removeAttribute("aria-disabled");
-    if (failure) {
-      status.textContent = failure.name === "TimeoutError"
-        ? "测速组件加载超时。可以在此重试。"
-        : "测速组件未能加载。可以在此重试。";
-      retry.hidden = false;
-    } else {
-      status.textContent = readyText;
-      if (document.activeElement === retry && card.open) card.querySelector("[data-speed-start]").focus({ preventScroll: true });
-      retry.hidden = true;
-    }
-  }
-}
-for (const { card, retry } of speedCards) {
-  retry.addEventListener("click", prepareSpeed);
-  card.addEventListener("toggle", () => {
-    if (card.open && speedState === "idle") void prepareSpeed();
-  });
-}
-// A closed <details> stops style updates for its content, so the rule in style.css that keeps
-// loading animations out of closed panels cannot end one that was already running when the
-// panel closed. Reading the computed style applies that rule, and the browser stops it.
-for (const panel of [document.querySelector("#ipv6-panel"), document.querySelector("#extra-panel")]) {
-  panel.addEventListener("toggle", () => {
-    if (panel.open) return;
-    for (const animation of panel.getAnimations({ subtree: true })) {
-      const { target, pseudoElement } = animation.effect ?? {};
-      if (target) void getComputedStyle(target, pseudoElement).animationName;
-    }
-  });
-}
-refresh.addEventListener("click", () => runChecks());
-runChecks(true);
-// The inline loading script attaches style.css. If something blocked that script, attach it here.
-const preloadedStyle = document.querySelector('link[rel="preload"][as="style"]');
-if (preloadedStyle && !document.querySelector(`link[rel="stylesheet"][href="${preloadedStyle.href}"]`)) {
-  const sheet = document.createElement("link");
-  sheet.rel = "stylesheet";
-  sheet.href = preloadedStyle.href;
-  document.head.append(sheet);
-}
-document.dispatchEvent(new Event("ip0:ready"));
+let addressRows, mainRows, extraRows;
+// Do not dismiss the upgrade instructions on a browser that can parse modules
+// but lacks a required API.
+if (!window.ip0Legacy) startApp();
 
-// Once the checks finish, keep a copy of the page so the next visit paints without waiting for the network.
-// Registering after the checks keeps the extra downloads out of the measured latencies.
-if ("serviceWorker" in navigator && location.protocol === "https:") {
-  document.addEventListener("ip0:measurements-done", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+function startApp() {
+  addressRows = Object.entries(probes).flatMap(([group, families]) =>
+    Object.entries(families).map(([family, providers]) => addAddressRow(group, family, providers)),
+  );
+  mainRows = addressRows.filter((probe) => !extraGroups.includes(probe.group));
+  extraRows = addressRows.filter((probe) => extraGroups.includes(probe.group));
+
+  renderVerdict();
+  glance.hidden = false;
+  for (const button of [copyAll, copySafe]) {
+    button.addEventListener("click", () => {
+      resetReports();
+      const safe = button === copySafe;
+      const text = reportText(addressRows, {
+        safe, round: currentRound, webrtcEnabled,
+        busy: panelBusy("main") || panelBusy("extra") || !!extraRoundRequested,
+      });
+      void copyText(button, safe ? text : text + "\n\n" + location.origin + "/", copyReport);
+    });
+  }
+  // The first localStorage access can wait on disk; nothing depends on this cleanup.
+  if ("requestIdleCallback" in window) requestIdleCallback(clearLegacyGeoStorage, { timeout: 3000 });
+  else setTimeout(clearLegacyGeoStorage, 1000);
+  enableWebrtc.addEventListener("click", () => {
+    webrtcEnabled = true;
+    // Hiding the focused button would drop focus to <body>; continue from the card heading.
+    if (document.activeElement === enableWebrtc) {
+      const heading = document.querySelector("#webrtc-title");
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+    enableWebrtc.hidden = true;
+    webrtcPending = true;
+    startQueuedExtra();
   }, { once: true });
+  // Fetch the controls only after someone opens a card. Starting a test is
+  // still a separate action; a retry only recovers the controls.
+  const loadSpeed = retryableModule((suffix) => import("./speed.js" + suffix));
+  const speedCards = [...document.querySelectorAll("[data-speed-engine]")].map((card) => {
+    const status = card.querySelector("[data-speed-status]");
+    return { card, status, readyText: status.textContent, retry: card.querySelector("[data-speed-retry]") };
+  });
+  let speedState = "idle";
+  async function prepareSpeed() {
+    if (speedState === "ready" || speedState === "loading") return;
+    speedState = "loading";
+    for (const { status, retry } of speedCards) {
+      status.textContent = "正在加载测速组件…";
+      retry.setAttribute("aria-disabled", "true");
+    }
+    let failure;
+    try {
+      (await loadSpeed()).initSpeed();
+      speedState = "ready";
+    } catch (error) {
+      failure = error;
+      speedState = "failed";
+    }
+    for (const { card, status, readyText, retry } of speedCards) {
+      retry.removeAttribute("aria-disabled");
+      if (failure) {
+        status.textContent = failure.name === "TimeoutError"
+          ? "测速组件加载超时。可以在此重试。"
+          : "测速组件未能加载。可以在此重试。";
+        retry.hidden = false;
+      } else {
+        status.textContent = readyText;
+        if (document.activeElement === retry && card.open) card.querySelector("[data-speed-start]").focus({ preventScroll: true });
+        retry.hidden = true;
+      }
+    }
+  }
+  for (const { card, retry } of speedCards) {
+    retry.addEventListener("click", prepareSpeed);
+    card.addEventListener("toggle", () => {
+      if (card.open && speedState === "idle") void prepareSpeed();
+    });
+  }
+  // A closed <details> stops style updates for its content, so the rule in style.css that keeps
+  // loading animations out of closed panels cannot end one that was already running when the
+  // panel closed. Reading the computed style applies that rule, and the browser stops it.
+  for (const panel of [document.querySelector("#ipv6-panel"), document.querySelector("#extra-panel")]) {
+    panel.addEventListener("toggle", () => {
+      if (panel.open) return;
+      for (const animation of panel.getAnimations({ subtree: true })) {
+        const { target, pseudoElement } = animation.effect ?? {};
+        if (target) void getComputedStyle(target, pseudoElement).animationName;
+      }
+    });
+  }
+  refresh.addEventListener("click", () => runChecks());
+  runChecks(true);
+  // The inline loading script attaches style.css. If something blocked that script, attach it here.
+  const preloadedStyle = document.querySelector('link[rel="preload"][as="style"]');
+  if (preloadedStyle && !document.querySelector(`link[rel="stylesheet"][href="${preloadedStyle.href}"]`)) {
+    const sheet = document.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.href = preloadedStyle.href;
+    document.head.append(sheet);
+  }
+  document.dispatchEvent(new Event("ip0:ready"));
+
+  // Once the checks finish, keep a copy of the page so the next visit paints without waiting for the network.
+  // Registering after the checks keeps the extra downloads out of the measured latencies.
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    document.addEventListener("ip0:measurements-done", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }, { once: true });
+  }
 }

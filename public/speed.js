@@ -293,12 +293,14 @@ function renderMetrics(card, metrics, final = false) {
 
 const shownValues = (card) => [...card.querySelectorAll("[data-speed-value]")].some((output) => output.textContent !== "—");
 
-function show(run, metrics, partial = false, partialMessage = "测试结束，部分指标未取得。") {
+function show(run, metrics, partial = false, partialMessage = "测试结束，部分指标未取得。", shortTransfers = false) {
   if (active !== run) return;
   const { count, total, required, requiredTotal } = renderMetrics(run.card, metrics, true);
   if (!count) end(run, "未取得结果，请检查网络后重试。");
   else if (partial || required !== requiredTotal) end(run, partialMessage, "partial");
-  else if (count !== total) end(run, "测试完成。线路较快，传输太短，未测到负载下延迟。", "success");
+  else if (count !== total) end(run, shortTransfers
+    ? "测试完成。线路较快，传输太短，未测到负载下延迟。"
+    : "测试完成，未取得全部负载延迟数据。", "success");
   else end(run, "测试完成", "success");
 }
 
@@ -387,19 +389,25 @@ async function cloudflare(run) {
       render(engine.results);
     });
   };
+  // Individual HTTP failures reach onError without setting raw.error.
+  let failedRequests = 0;
+  engine.onError = () => { if (active === run) failedRequests++; };
   engine.onFinish = (results) => {
     if (active !== run) return;
     render(results);
     const error = results.raw?.error;
     const note = error?.includes("abortTestDuration") ? "已到测试时限，显示已完成的样本。" :
-      error ? "测试提前结束，显示已完成的样本。" : undefined;
-    show(run, cloudflareMetrics(results), !!error, note);
+      error ? "测试提前结束，显示已完成的样本。" :
+      failedRequests ? "部分请求失败，显示已取得的样本。" : undefined;
+    const points = [...(results.getDownloadBandwidthPoints?.() ?? []), ...(results.getUploadBandwidthPoints?.() ?? [])];
+    const short = points.length > 0 && points.every(({ duration }) => duration > 0 && duration < 250);
+    show(run, cloudflareMetrics(results), !!error || failedRequests > 0, note, short);
   };
   engine.play();
 }
 
 function ndt7(run) {
-  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v6.js", import.meta.url));
+  const worker = new Worker(new URL("./vendor/ndt7-0.1.5/ip0-worker-v7.js", import.meta.url));
   const uploadNote = run.card.querySelector("[data-speed-upload-note]");
   let uploadServerMbps;
   const preserveServerUpload = () => {
@@ -423,7 +431,7 @@ function ndt7(run) {
       uploadNote.hidden = data.uploadSource !== "client";
       // A partial run with both values means a direction dropped and kept its last reading.
       const complete = ["download", "upload"].every((key) => Number.isFinite(data.metrics?.[key]) && data.metrics[key] > 0);
-      show(run, data.metrics, data.partial, complete ? "测试中途有连接断开，显示的是断开前的读数。" : undefined);
+      show(run, data.metrics, data.partial, data.timedOut ? "传输超时，显示最后取得的读数。" : complete ? "测试中途有连接断开，显示的是断开前的读数。" : undefined);
     } else if (Number.isFinite(data.uploadServerMbps) && data.uploadServerMbps > 0) {
       uploadServerMbps = data.uploadServerMbps;
     } else if (ndtPhases.has(data.status)) setRunPhase(run, ndtPhases.get(data.status));

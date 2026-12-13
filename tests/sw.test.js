@@ -11,7 +11,10 @@ const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 
 const script = (text) => "./assets/app." + hash(text) + ".js";
 const legacy = (text) => "./app.js?v=" + hash(text);
 const absolute = (path) => new URL(path, home).href;
-const html = (...paths) => "<!doctype html>" + paths.map((path) => '<script type="module" src="' + path + '"></script>').join("");
+const sheet = "./assets/style." + hash("body{}") + ".css";
+const html = (...paths) => '<!doctype html><link href="' + sheet + '">' +
+  paths.map((path) => '<script type="module" src="' + path + '"></script>').join("") +
+  "<body><main></main></body></html>";
 
 function basic(text, status = 200) {
   const response = new Response(text, { status });
@@ -19,12 +22,13 @@ function basic(text, status = 200) {
   return response;
 }
 
-function worker(read) {
+function worker(read, failure) {
   const handlers = new Map();
   const entries = new Map();
   const normalize = (request) => typeof request === "string" ? request : request.url;
   const cache = {
     async match(request) {
+      if (failure === "match") throw new Error("cache unavailable");
       const entry = entries.get(normalize(request));
       return entry ? basic(entry.text, entry.status) : undefined;
     },
@@ -38,10 +42,14 @@ function worker(read) {
   runInNewContext(source, {
     URL, Response, crypto: webcrypto, AbortController, setTimeout, clearTimeout,
     self: { location: { origin }, addEventListener: (name, handler) => handlers.set(name, handler) },
-    caches: { open: async () => cache },
+    caches: { open: async () => {
+      if (failure === "open") throw new Error("storage unavailable");
+      return cache;
+    } },
     fetch(request) {
       const url = normalize(request);
       calls.push(url);
+      if (url === absolute(sheet)) return Promise.resolve(basic("body{}"));
       return Promise.resolve(read(url));
     },
   });
@@ -116,7 +124,7 @@ test("an incomplete or inconsistent refresh leaves the previous offline snapshot
   await w.activate();
   mode = "mismatch";
   await w.request(home, "navigate").lifetime;
-  assert.deepEqual([...w.entries.keys()], [absolute(paths[0]), home]);
+  assert.deepEqual([...w.entries.keys()], [absolute(sheet), absolute(paths[0]), home]);
   assert.equal(w.entries.get(home).text, html(paths[0]));
   mode = "new";
   await w.request(home, "navigate").lifetime;
@@ -137,4 +145,32 @@ test("document params, probe iframe and external requests bypass the shell cache
     assert.deepEqual(w.request(url, mode), { response: undefined, lifetime: undefined });
   }
   assert.deepEqual(w.calls, []);
+});
+
+test("a truncated 200 and repeated refreshes keep the last two distinct shells", async () => {
+  const a = legacy("A"), b = script("B");
+  let body = html(a);
+  const w = worker((url) => url === home ? basic(body) : basic(url === absolute(a) ? "A" : "B"));
+  await w.activate();
+  body = html(b).split("<body>")[0];
+  await w.request(home, "navigate").lifetime;
+  assert.equal(w.entries.get(home).text, html(a));
+  body = html(b);
+  await w.request(home, "navigate").lifetime;
+  await w.request(home, "navigate").lifetime;
+  assert.ok(w.entries.has(absolute(a)));
+  assert.equal(w.entries.get(home).text, body);
+});
+
+test("storage exceptions fall back to network and still verify script integrity", async () => {
+  for (const failure of ["open", "match"]) {
+    const w = worker(() => basic("online"), failure);
+    const nav = w.request(home, "navigate");
+    assert.equal(await (await nav.response).text(), "online");
+    await nav.lifetime;
+    for (const path of [script("online"), "./fonts/font.woff2"]) {
+      assert.equal(await (await w.request(absolute(path)).response).text(), "online");
+    }
+    assert.equal((await w.request(absolute(script("wrong"))).response).status, 503);
+  }
 });
