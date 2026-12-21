@@ -39,6 +39,16 @@ async function verified(response, url) {
   return hash.startsWith(expected);
 }
 
+// File names carry their content hash, so the browser's HTTP cache can answer first. Bypass it
+// only when those bytes don't match, e.g. a legacy ?v= URL that now serves a newer deployment.
+async function fetchVerified(request, signal) {
+  const url = typeof request === "string" ? request : request.url;
+  const cached = await fetch(request, { signal });
+  if (await verified(cached, url)) return cached;
+  const fresh = await fetch(request, { cache: "no-store", signal });
+  return await verified(fresh, url) ? fresh : null;
+}
+
 self.addEventListener("install", () => self.skipWaiting());
 
 // Serialize from the origin fetch through cleanup, not merely the cache writes. A delayed
@@ -63,8 +73,8 @@ async function refreshShell() {
     const previousAssets = completeShell(previousHTML) ? assetsOf(previousHTML) : [];
     const pending = await Promise.all(assets.map(async (url) => {
       if (await verified(await cache.match(url), url)) return null;
-      const file = await fetch(url, { cache: "no-store", signal: controller.signal });
-      if (!await verified(file, url)) throw new Error("Incorrect shell asset: " + url);
+      const file = await fetchVerified(url, controller.signal);
+      if (!file) throw new Error("Incorrect shell asset: " + url);
       return [url, file];
     }));
     // Publish the page last, only after its complete, validated asset set is stored. If
@@ -108,8 +118,17 @@ async function versionedFile(request) {
   const url = request.url;
   const cached = await cachedResponse(request);
   if (cached) return cached;
-  const response = await fetch(request, { cache: "no-store" });
-  if (await verified(response, url)) return response;
+  const response = await fetchVerified(request);
+  if (response) {
+    // Keep on-demand modules (the speed test) too, so a later visit doesn't download them again.
+    if (!new URL(url).search) {
+      try {
+        const cache = await caches.open(CACHE);
+        await cache.put(url, response.clone());
+      } catch { /* A cache write must not block an online response. */ }
+    }
+    return response;
+  }
   // A legacy query URL can resolve to new bytes after a deploy. Never serve those
   // bytes under the older cache key; the next navigation can use the fresh shell.
   return new Response(null, { status: 503, statusText: "Shell asset version unavailable" });

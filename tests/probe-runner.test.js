@@ -130,3 +130,20 @@ test("cancelling an ICE hedge does not cancel its sibling", async () => {
   assert.deepEqual((await v6).data, ["2606:4700::1"]);
   assert.ok(signal.aborted);
 });
+
+test("a STUN row that joins after the others left starts a new gather", async () => {
+  const signals = [];
+  const pool = createStunPool((url, abort, accept) => {
+    signals.push(abort);
+    if (signals.length === 2) accept("IPv6", "2001:db8::1");
+    return new Promise(resolve => abort.addEventListener("abort", resolve));
+  });
+  const first = new AbortController();
+  const leaving = pool({ url: "stun:one", stack: "IPv4" }, first.signal);
+  first.abort();
+  await assert.rejects(leaving);
+  assert.ok(signals[0].aborted);
+  const late = await pool({ url: "stun:one", stack: "IPv6" }, new AbortController().signal);
+  assert.equal(signals.length, 2);
+  assert.deepEqual(late.data, ["2001:db8::1"]);
+});

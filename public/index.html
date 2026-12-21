@@ -13,30 +13,30 @@
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.9ec9b89577.css" as="style">
-  <link rel="modulepreload" href="./assets/lib.824dbde46d.js">
-  <link rel="modulepreload" href="./assets/endpoints.5b8c3a3607.js">
-  <link rel="modulepreload" href="./assets/probe-runner.c576887a13.js">
-  <link rel="modulepreload" href="./assets/report.874a9dfd20.js">
+  <link rel="preload" href="./assets/style.7abcc225c0.css" as="style">
+  <link rel="modulepreload" href="./assets/lib.a0f88cc25a.js">
+  <link rel="modulepreload" href="./assets/endpoints.dd4d277d76.js">
+  <link rel="modulepreload" href="./assets/probe-runner.4449fa17ff.js">
+  <link rel="modulepreload" href="./assets/report.4e9c8942b7.js">
   <link rel="preconnect" href="https://ipwho.is" crossorigin>
   <script async src="./assets/analytics.74bd343eff.js"></script>
-  <script type="module" src="./assets/app.7980ee0d4b.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.9ec9b89577.css"></noscript>
+  <script type="module" src="./assets/app.ca39717eef.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.7abcc225c0.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
     .booting body { overflow: hidden; }
     .booting body > :not(.boot) { visibility: hidden; }
     .booting .boot, .boot.out { display: flex; }
-    .boot { --a: #005d50; --l: #d8e2e5; --m: #4f626d; position: fixed; inset: 0; z-index: 100; flex-direction: column; align-items: center; justify-content: center; gap: .85rem; padding: 1.5rem; background: #f3f7f6; color: #172731; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; transition: opacity .35s ease; }
+    .boot { --a: #005d50; --l: #d8e2e5; --m: #4f626d; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; flex-direction: column; align-items: center; justify-content: center; gap: .85rem; padding: 1.5rem; background: #f3f7f6; color: #172731; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; transition: opacity .35s ease; }
     @media (prefers-color-scheme: dark) { .boot { --a: #3fc7a8; --l: #2a3a44; --m: #9db0b8; background: #0d161d; color: #e3edf0; } }
     .boot.out { opacity: 0; pointer-events: none; }
     .boot p { margin: 0; }
     .boot-mark { position: relative; display: grid; place-items: center; width: 8.5rem; height: 8.5rem; margin-bottom: .4rem; }
-    .boot-ring { position: absolute; inset: 0; border: 2px solid var(--a); border-radius: 50%; opacity: 0; animation: boot-ping 2.4s cubic-bezier(.2, .6, .3, 1) infinite; }
+    .boot-ring { position: absolute; top: 0; right: 0; bottom: 0; left: 0; border: 2px solid var(--a); border-radius: 50%; opacity: 0; animation: boot-ping 2.4s cubic-bezier(.2, .6, .3, 1) infinite; }
     .boot-ring:nth-child(2) { animation-delay: .8s; }
     .boot-ring:nth-child(3) { animation-delay: 1.6s; }
-    .boot-orbit { position: absolute; inset: .5rem; animation: boot-spin 9s linear infinite; }
+    .boot-orbit { position: absolute; top: .5rem; right: .5rem; bottom: .5rem; left: .5rem; animation: boot-spin 9s linear infinite; }
     .boot-dot { position: absolute; width: .55rem; height: .55rem; margin: -.275rem; border-radius: 50%; background: var(--a); animation: boot-blink 2.4s ease-in-out infinite; }
     .boot-dot:nth-child(1) { left: 50%; top: 0; }
     .boot-dot:nth-child(2) { left: 93.3%; top: 75%; animation-delay: .8s; }
@@ -45,8 +45,8 @@
     .boot-word i { font-style: normal; color: var(--a); }
     .boot-title { font-size: 1rem; font-weight: 600; }
     .boot-bar { position: relative; overflow: hidden; width: min(16rem, 72vw); height: 4px; border-radius: 2px; background: var(--l); }
-    .boot-bar span { position: absolute; inset: 0; overflow: hidden; background: var(--a); transform: scaleX(.12); transform-origin: left; transition: transform .45s cubic-bezier(.2, .7, .3, 1); }
-    .boot-bar span::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: boot-sheen 1.4s linear infinite; }
+    .boot-bar span { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: var(--a); transform: scaleX(.12); transform-origin: left; transition: transform .45s cubic-bezier(.2, .7, .3, 1); }
+    .boot-bar span::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: boot-sheen 1.4s linear infinite; }
     .boot-step { min-height: 1.4em; color: var(--m); font-size: .875rem; font-variant-numeric: tabular-nums; }
     .boot-slow { color: var(--m); font-size: .8125rem; line-height: 1.6; }
     .boot-slow button { margin-left: .4rem; padding: .3rem .8rem; border: 1px solid var(--a); border-radius: .4rem; background: transparent; color: var(--a); font: inherit; }

@@ -280,13 +280,18 @@ export function readIpwho({ success, message, country, country_code, region, cit
   };
 }
 
-export function readIpapi({ error, country, region, city, company, asn } = {}) {
+// ipapi.is has answered both flat fields and nested `location` / `asn` objects. Accept either.
+export function readIpapi({ error, country, region, city, company, asn, location } = {}) {
   if (error) throw new Error(error);
-  const [number, ...name] = typeof asn === "string" ? asn.split(" ") : [];
+  const place = location && typeof location === "object" ? location : {};
+  const name = country ?? place.country;
+  const [number, ...rest] = typeof asn === "string" ? asn.split(" ")
+    : asn && typeof asn === "object" && asn.asn ? [`AS${asn.asn}`, asn.org ?? ""] : [];
+  const owner = company && typeof company === "object" ? company.name : company;
   return {
-    code: countryCode(country),
-    place: [country, region, city],
-    network: [typeof company === "object" ? company?.name : company || name.join(" "), number],
+    code: place.country_code ? String(place.country_code).toUpperCase() : countryCode(name),
+    place: [name, region ?? place.state ?? place.region, city ?? place.city],
+    network: [owner || rest.join(" "), number],
   };
 }
 

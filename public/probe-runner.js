@@ -142,7 +142,11 @@ export function createStunPool(gather) {
       if (result.error) throw result.error;
       return result;
     } finally {
-      if (!--entry.consumers) entry.controller.abort();
+      // A row that joins after the last one left must start a new gather, not inherit an abort.
+      if (!--entry.consumers) {
+        entry.controller.abort();
+        if (servers.get(url) === entry) servers.delete(url);
+      }
     }
   };
 }
