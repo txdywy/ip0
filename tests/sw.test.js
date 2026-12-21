@@ -39,6 +39,7 @@ function worker(read, failure) {
     async delete(request) { return entries.delete(request.url); },
   };
   const calls = [];
+  const modes = [];
   runInNewContext(source, {
     URL, Response, crypto: webcrypto, AbortController, setTimeout, clearTimeout,
     self: { location: { origin }, addEventListener: (name, handler) => handlers.set(name, handler) },
@@ -46,15 +47,16 @@ function worker(read, failure) {
       if (failure === "open") throw new Error("storage unavailable");
       return cache;
     } },
-    fetch(request) {
+    fetch(request, options = {}) {
       const url = normalize(request);
       calls.push(url);
+      modes.push([url, options.cache ?? "default"]);
       if (url === absolute(sheet)) return Promise.resolve(basic("body{}"));
       return Promise.resolve(read(url));
     },
   });
   return {
-    entries, calls,
+    entries, calls, modes,
     activate() {
       let lifetime;
       handlers.get("activate")({ waitUntil: (promise) => { lifetime = promise; } });
@@ -173,4 +175,36 @@ test("storage exceptions fall back to network and still verify script integrity"
     }
     assert.equal((await w.request(absolute(script("wrong"))).response).status, 503);
   }
+});
+
+test("fingerprinted files come from the HTTP cache first and bypass it only on a hash mismatch", async () => {
+  const current = "const revision = 1;";
+  const path = script(current);
+  let stale = true;
+  const w = worker((url) => {
+    if (url === home) return basic(html(path));
+    if (url === absolute(path)) {
+      const text = stale ? "corrupt" : current;
+      stale = false;
+      return basic(text);
+    }
+    throw new Error("Unexpected URL " + url);
+  });
+  await w.activate();
+  assert.deepEqual(w.modes.filter(([url]) => url === absolute(path)).map(([, mode]) => mode), ["default", "no-store"]);
+  assert.equal(w.entries.get(absolute(path)).text, current);
+});
+
+test("on-demand modules are verified, kept for later visits and read back from the cache", async () => {
+  const speed = "export const speed = 1;";
+  const path = absolute("./assets/speed." + hash(speed) + ".js");
+  const w = worker((url) => url.split("?")[0] === path ? basic(speed) : basic("unexpected", 404));
+  assert.equal(await (await w.request(path).response).text(), speed);
+  assert.deepEqual(w.modes, [[path, "default"]]);
+  assert.equal(w.entries.get(path).text, speed);
+  assert.equal(await (await w.request(path).response).text(), speed);
+  assert.equal(w.calls.length, 1);
+  // A retry URL is served too but never stored under its query key.
+  assert.equal(await (await w.request(path + "?retry=1").response).text(), speed);
+  assert.ok(!w.entries.has(path + "?retry=1"));
 });

@@ -80,7 +80,6 @@ button:disabled { cursor: default; }
 .route-summary small { display: block; color: var(--hero-muted); font-size: .85rem; }
 .route-summary strong { display: block; margin-top: .16rem; font-size: 1.4rem; }
 .route-arrow { color: var(--hero-line); font-size: 1.25rem; }
-.route-summary:hover strong { text-decoration: underline; text-underline-offset: .2em; }
 #verdict-title { scroll-margin-top: 2rem; }
 .wordmark { font: 800 1.5rem / 1 var(--mono); text-decoration: none; }
 .wordmark span { color: #71e1c4; }
@@ -229,6 +228,7 @@ h3 { font-size: 1rem; }
 
 /* Hover styles only where a pointer can hover; on touch screens they would stick after a tap. */
 @media (hover: hover) {
+  .route-summary:hover strong { text-decoration: underline; text-underline-offset: .2em; }
   .primary:hover { background: var(--accent-hover); }
   .secondary:hover { border-color: var(--accent); }
   .retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }

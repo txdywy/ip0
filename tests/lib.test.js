@@ -72,6 +72,12 @@ test("geo readers normalise both databases", () => {
   const api = readIpapi({ country: "China", region: "Shanghai", city: "Shanghai", company: { name: "China Telecom" }, asn: "AS4812 China Telecom (Group)" });
   assert.deepEqual(api, { code: "CN", place: ["China", "Shanghai", "Shanghai"], network: ["China Telecom", "AS4812"] });
   assert.equal(readIpapi({ asn: "AS1 Example" }).network[0], "Example");
+  assert.deepEqual(readIpapi({
+    company: { name: "Google LLC" },
+    asn: { asn: 15169, org: "Google LLC" },
+    location: { country: "United States", country_code: "us", state: "California", city: "Mountain View" },
+  }), { code: "US", place: ["United States", "California", "Mountain View"], network: ["Google LLC", "AS15169"] });
+  assert.deepEqual(readIpapi({ asn: { asn: 4812, org: "China Telecom" } }).network, ["China Telecom", "AS4812"]);
   assert.equal(formatPlace(["中国", "上海市", "上海", ""]), "中国 上海市");
 });
 
