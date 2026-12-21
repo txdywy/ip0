@@ -45,6 +45,9 @@ export const probes = {
   domestic: {
     IPv4: [
       { url: "https://uapis.cn/api/v1/network/myip", stack: "IPv4", geo: true, quota: true, read: readUapis },
+      // DNSPod's DDNS echo has only an A record and sends a CORS header to every origin, so it still
+      // answers when ipip.net withholds that header (seen for requests that leave China first).
+      { url: "https://ipv4.ddnspod.com/", stack: "IPv4", request: "text", read: readText },
       ipip,
     ],
     IPv6: [
