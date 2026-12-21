@@ -6,7 +6,7 @@
 
 | 界面项目 | IPv4 请求 | IPv6 请求 |
 | --- | --- | --- |
-| 从国内测试 | `uapis.cn/api/v1/network/myip`，备用 `myip.ipip.net/json` | `ipv6.testipv6.cn/ip/`，备用 `myip.ipip.net/json` |
+| 从国内测试 | `uapis.cn/api/v1/network/myip`，备用 `ipv4.ddnspod.com`、`myip.ipip.net/json` | `ipv6.testipv6.cn/ip/`，备用 `myip.ipip.net/json` |
 | 从海外测试 | `api.ipify.org`，备用 `api-ipv4.ip.sb` | `api6.ipify.org`，备用 `api-ipv6.ip.sb` |
 | 从 Google 测试 | `dns.google/resolve`，备用 `8.8.8.8`、`8.8.4.4` | `dns.google/resolve`，备用 `dns64.dns.google` 的 `/resolve` 和 `/dns-query` |
 | 更多检测 · AWS | `checkip.amazonaws.com`，备用 `checkip.global.api.aws` | `checkip.global.api.aws` |

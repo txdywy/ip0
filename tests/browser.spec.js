@@ -1491,3 +1491,16 @@ test("request failures cannot be explained away as a fast Cloudflare line", asyn
   await expect(card.locator('[data-speed-value="download"]')).toHaveText("2");
   await expect(card.locator("[data-speed-badge]")).toContainText("部分");
 });
+
+test("domestic IPv4 falls back to DNSPod when uapis.cn fails and ipip.net withholds CORS", async ({ context, page }) => {
+  await useFixtures(context, ({ hostname }) => {
+    if (hostname === "uapis.cn") return unavailable;
+    if (hostname === "ipv4.ddnspod.com") return txt("45.76.10.20\n");
+    if (hostname === "myip.ipip.net") return { ...json({ data: { ip: "2001:db8::1", location: ["美国"] } }), headers: {} };
+  });
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("#domestic [data-ip]")).toHaveText("45.76.10.20");
+  await expect(page.locator("#domestic [data-source]")).toHaveText("ipv4.ddnspod.com");
+  await expect(page.locator("#domestic [data-status]")).toHaveText("备用端点取得 IP");
+});
