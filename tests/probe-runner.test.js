@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createProbeRunner, createStunPool } from "../public/probe-runner.js";
+import { createProbeRunner, createStunPool, findResolvers } from "../public/probe-runner.js";
 
 const shared = { url: "https://shared.test/", stack: "dual" };
 const v4 = { url: "https://v4.test/", stack: "IPv4" };
@@ -196,4 +196,26 @@ test("an early request that is already old does not use up its fallbacks' time",
   mock.timers.tick(7000);
   answer.resolve({ family: "IPv4" });
   assert.equal((await result).provider, second);
+});
+
+test("the DNS exit check waits only so long for its names and asks again while the list is empty", async () => {
+  const service = {
+    id: { url: "id", read: (text) => text || undefined },
+    names: (id) => [`1.${id}`, `2.${id}`],
+    result: (id) => ({ url: `result ${id}` }),
+    read: (list) => list,
+  };
+  const run = async (answers) => {
+    const asked = [], touched = [], waits = [];
+    const outcome = await findResolvers(service, {
+      ask: async ({ url }) => { asked.push(url); return url === "id" ? answers.id : answers.lists.shift(); },
+      touch: (url) => { touched.push(url); return new Promise(() => {}); }, // Never loads, as when a firewall drops it.
+      wait: async (ms) => { waits.push(ms); },
+    }).catch((error) => error.message);
+    return { outcome, asked, touched, waits };
+  };
+  assert.deepEqual(await run({ id: "x", lists: [[], ["a"]] }),
+    { outcome: ["a"], asked: ["id", "result x", "result x"], touched: ["1.x", "2.x"], waits: [4000, 1000] });
+  assert.equal((await run({ id: "x", lists: [[], [], []] })).outcome, "没有回显 DNS 服务器");
+  assert.deepEqual((await run({ id: "", lists: [] })).touched, []);
 });

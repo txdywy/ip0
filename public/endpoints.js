@@ -14,7 +14,7 @@
 // "stun" requests gather WebRTC candidates from a STUN server over UDP; CSP
 // connect-src does not govern WebRTC, and `host` names the server for display.
 
-import { readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readStun, readText, readTrace, readUapis } from "./lib.js";
+import { readBashws, readGoogle, readGoogleWire, readIp, readIpapi, readIpip, readIpwho, readStun, readText, readTrace, readUapis } from "./lib.js";
 
 export const googleEcho = "/resolve?name=o-o.myaddr.l.google.com&type=TXT";
 // RFC 8484 GET form of the same TXT query, for hosts that only serve wire format.
@@ -109,6 +109,18 @@ export const probes = {
     IPv4: [stun("stun.cloudflare.com", 3478, "IPv4"), stun("stun.l.google.com", 19302, "IPv4")],
     IPv6: [stun("stun.cloudflare.com", 3478, "IPv6"), stun("stun.l.google.com", 19302, "IPv6")],
   },
+};
+
+// The DNS exit check, run only when the visitor asks for it. The browser looks up a few names under a
+// one-time ID; only bash.ws's own name server can answer those, so it sees which resolvers ask and lists
+// them for that ID. Its terms allow automated requests, and it offers the test for use on other sites.
+export const dnsExit = {
+  host: "bash.ws",
+  sources: ["https://bash.ws", "https://*.bash.ws"],
+  id: { url: "https://bash.ws/id", request: "text", read: (text) => String(text).trim().match(/^[a-z0-9]{8,40}$/i)?.[0] },
+  names: (id) => [1, 2, 3, 4, 5, 6].map((label) => `https://${label}.${id}.bash.ws/`),
+  result: (id) => ({ url: `https://bash.ws/dnsleak/test/${id}?json` }),
+  read: readBashws,
 };
 
 // Free, keyless, CORS-enabled IP databases, tried in order.

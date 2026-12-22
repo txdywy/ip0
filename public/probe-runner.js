@@ -123,6 +123,21 @@ export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0,
   };
 }
 
+// See dnsExit in endpoints.js. Whether the names load does not matter, only that they were looked up, so
+// a blocked or slow one holds the check for touchMs at most.
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export async function findResolvers(service, { ask, touch, wait = pause, touchMs = 4000 }) {
+  const id = service.id.read(await ask(service.id));
+  if (!id) throw new Error("回显格式异常");
+  await Promise.race([Promise.all(service.names(id).map(touch)), wait(touchMs)]);
+  for (const delay of [0, 1000, 2000]) {
+    if (delay) await wait(delay);
+    const servers = service.read(await ask(service.result(id)));
+    if (servers.length) return servers;
+  }
+  throw new Error("没有回显 DNS 服务器");
+}
+
 // One ICE gather per server per check. Deliver each family as soon as it arrives;
 // a losing hedge must not close the other family's still-active connection.
 export function createStunPool(gather) {

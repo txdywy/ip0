@@ -1,7 +1,7 @@
-import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
-import { cleanParts, contains, countryOfDetails, echoAddress, flagEmoji, formatPlace, isDnsMessage, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
-import { createProbeRunner, createStunPool } from "./probe-runner.js";
-import { hostOf, notesFor, reportText, sampleDescriptions, verdictFor } from "./report.js";
+import { dnsExit, extraGroups, geoProviders, groups, probes } from "./endpoints.js";
+import { cleanParts, contains, countryOfDetails, echoAddress, flagEmoji, formatPlace, groupResolvers, isDnsMessage, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
+import { createProbeRunner, createStunPool, findResolvers } from "./probe-runner.js";
+import { hostOf, noDns, notesFor, reportText, sampleDescriptions, verdictFor } from "./report.js";
 
 const timeoutMs = 10000;
 // Extra time a probe frame may take to load before its own fetch timer starts.
@@ -25,6 +25,9 @@ const copySafe = document.querySelector("#copy-safe");
 const copyReport = document.querySelector("#copy-report");
 const copyFeedback = document.querySelector("#copy-feedback");
 const enableWebrtc = document.querySelector("#enable-webrtc");
+const runDns = document.querySelector("#run-dns");
+const dnsList = document.querySelector("#dns-list");
+const dnsStatus = document.querySelector("#dns-status");
 
 function setStatus(element, text, state = "") {
   element.textContent = text;
@@ -503,7 +506,18 @@ function fallbackNotes(outcome, providers) {
   return notes;
 }
 
+// Analytics, the offline copy and the speed test wait until every measurement has ended.
 let activeProbes = 0;
+function measurementStarted() {
+  activeProbes += 1;
+  window.ip0MeasurementsDone = false;
+}
+function measurementEnded() {
+  activeProbes -= 1;
+  if (activeProbes) return;
+  window.ip0MeasurementsDone = true;
+  document.dispatchEvent(new Event("ip0:measurements-done"));
+}
 
 // One timer refreshes every running row's elapsed time; per-row 100 ms timers caused
 // hundreds of style recalculations on slow phones.
@@ -535,8 +549,7 @@ async function testProbe(probe, race, round, onDone) {
   probe.sampling?.abort();
   const sampling = new AbortController();
   probe.sampling = sampling;
-  activeProbes += 1;
-  window.ip0MeasurementsDone = false;
+  measurementStarted();
   probe.round = round;
   probe.result = null;
   probe.geo = null;
@@ -623,11 +636,7 @@ async function testProbe(probe, race, round, onDone) {
     if (!card.querySelector('[data-state="loading"]')) delete card.dataset.busy;
     void Promise.resolve(measurement).finally(() => {
       if (probe.sampling === sampling) probe.sampling = null;
-      activeProbes -= 1;
-      if (activeProbes === 0) {
-        window.ip0MeasurementsDone = true;
-        document.dispatchEvent(new Event("ip0:measurements-done"));
-      }
+      measurementEnded();
     });
     onDone();
   }
@@ -713,6 +722,7 @@ function canRetry(card) {
 
 function updateControls() {
   setDisabled(refresh, panelBusy("main") || speedRunning);
+  setDisabled(runDns, dns.state === "loading" || speedRunning);
   refresh.title = speedRunning ? "测速结束或停止后才能重新检测，以免延迟失真" : "";
   for (const button of retryButtons) {
     const card = button.closest(".card");
@@ -781,6 +791,69 @@ async function runMainChecks(round) {
   }
 }
 
+// The DNS check sends nothing until its button is pressed, and each press checks once. A new round
+// drops the old answer, because the network may have changed since.
+let dns = noDns;
+let dnsRequest = null;
+function clearDns() {
+  if (dns === noDns) return;
+  dnsRequest?.abort();
+  dns = noDns;
+  dnsList.replaceChildren();
+  dnsStatus.textContent = "出口已重新检测，DNS 需要再点一次";
+  runDns.textContent = "检测 DNS 出口";
+}
+
+function addResolvers({ text, flag, ips }) {
+  const item = document.createElement("li");
+  const place = document.createElement("p");
+  place.className = "geo";
+  const icon = document.createElement("span");
+  icon.className = "flag";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = prepareFlag(flag);
+  place.append(icon, text);
+  const addresses = document.createElement("p");
+  addresses.className = "details";
+  addresses.textContent = ips.slice(0, 3).join("、") + (ips.length > 3 ? ` 等 ${ips.length} 台` : "");
+  item.append(place, addresses);
+  dnsList.append(item);
+}
+
+async function checkDns() {
+  if (dns.state === "loading" || speedRunning) return;
+  resetReports();
+  const controller = dnsRequest = new AbortController();
+  const { signal } = controller;
+  dns = { state: "loading", servers: [], failure: "" };
+  dnsList.replaceChildren();
+  dnsStatus.textContent = "正在检测…";
+  runDns.textContent = "检测中…";
+  measurementStarted();
+  updateControls();
+  renderVerdict();
+  let next;
+  try {
+    const servers = await findResolvers(dnsExit, {
+      ask: async (provider) => (await request(provider, signal)).data,
+      // no-cors allows no other redirect mode. The answer is opaque and not needed.
+      touch: (url) => fetch(url, { ...fetchOptions, mode: "no-cors", redirect: "follow", signal }).catch(() => undefined),
+    });
+    next = { state: "success", servers, failure: "" };
+  } catch (error) {
+    next = { state: "error", servers: [], failure: `没有测到（${dnsExit.host}：${error.message}）` };
+  } finally {
+    measurementEnded();
+  }
+  if (signal.aborted) return; // A new round dropped this check, and another may already be running.
+  dns = next;
+  dnsStatus.textContent = dns.failure || `测到 ${dns.servers.length} 台 DNS 服务器`;
+  runDns.textContent = "再测一次";
+  groupResolvers(dns.servers).forEach(addResolvers);
+  updateControls();
+  renderVerdict();
+}
+
 function startQueuedExtra() {
   if (panelBusy("extra") || speedRunning) return;
   if (extraRoundRequested) {
@@ -811,6 +884,7 @@ function runChecks(firstRun = false) {
   if (panelBusy("main") || speedRunning) return;
   const round = ++currentRound;
   resetReports();
+  clearDns();
   if (panelBusy("extra")) {
     // Old requests may drain in the background; remove every stale readout now.
     for (const p of visibleExtraRows()) {
@@ -896,7 +970,7 @@ const glanceGroups = ["domestic", "overseas", "google"];
 const glanceItems = new Map();
 
 function renderVerdict() {
-  const lines = verdictFor(addressRows, currentRound);
+  const lines = verdictFor(addressRows, currentRound, undefined, dns);
   const route = lines[0].route ?? "unknown";
   if (routeSummary.dataset.route !== route) {
     routeSummary.dataset.route = route;
@@ -1033,7 +1107,7 @@ function startApp() {
       resetReports();
       const safe = button === copySafe;
       const text = reportText(addressRows, {
-        safe, round: currentRound, webrtcEnabled,
+        safe, round: currentRound, webrtcEnabled, dns,
         busy: panelBusy("main") || panelBusy("extra") || !!extraRoundRequested,
       });
       void copyText(button, safe ? text : text + "\n\n" + location.origin + "/", copyReport);
@@ -1054,6 +1128,7 @@ function startApp() {
     webrtcPending = true;
     startQueuedExtra();
   }, { once: true });
+  runDns.addEventListener("click", checkDns);
   // Fetch the controls only after someone opens a card. Starting a test is
   // still a separate action; a retry only recovers the controls.
   const loadSpeed = retryableModule((suffix) => import("./speed.js" + suffix));

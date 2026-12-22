@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
+import { dnsExit } from "../public/endpoints.js";
 import { plan } from "../scripts/report-health.js";
 import { checkStun, failureKey, formatReport, makeStunRequest, readStunReply, runHealthChecks, runnerHasIPv6 } from "../scripts/check-endpoints.js";
 
-const checkHealth = (options) => runHealthChecks({ retryMs: 0, ...options });
+const checkHealth = (options) => runHealthChecks({ retryMs: 0, dns: null, ...options });
 const ipReader = ({ ip }) => ({ ip });
 const readText = (ip) => ({ ip });
 const probe = (url, stack, request, read = ipReader) => ({ url, stack, request, read });
@@ -77,7 +78,7 @@ test("IPv6 capability excludes loopback and link-local; absent routes are visibl
     },
   });
   assert.deepEqual(anyIpv6.map(({ state }) => state), ["ok", "fail"]);
-  const noIpv6 = await runHealthChecks({ ...options, ipv6: true, request: async () => { throw timeout; } });
+  const noIpv6 = await runHealthChecks({ ...options, dns: null, ipv6: true, request: async () => { throw timeout; } });
   assert.equal(noIpv6[0].state, "unverified");
 });
 
@@ -251,4 +252,28 @@ test("the daily check raises an alarm only when the set of failures changes", ()
   assert.equal(act("b", forged).action, "comment");
   assert.equal(plan({ report: "", crashed: false, issue: null }).red, true);
   assert.equal(plan({ report: report("none"), crashed: true, issue: null }).red, true);
+});
+
+test("the daily check runs the whole DNS exit check and keeps a stable key", async () => {
+  const list = [{ type: "dns", ip: "8.8.8.8", country: "us", asn: "AS15169 Google LLC" }];
+  const run = async (headers) => {
+    const urls = [];
+    const [result] = await checkHealth({
+      dns: dnsExit, geo: [], probeGroups: {},
+      request: async (url) => {
+        urls.push(url);
+        if (url === dnsExit.id.url) return new Response("c079b8b0670a4f31", { headers });
+        if (url.endsWith("?json")) return Response.json(list, { headers });
+        throw new TypeError("no such host");
+      },
+    });
+    return { result, urls };
+  };
+  const good = await run({ "access-control-allow-origin": "*" });
+  assert.equal(good.result.state, "ok");
+  assert.match(good.result.note, /1 台/);
+  assert.equal(good.urls.length, 8);
+  const bad = await run({});
+  assert.equal(bad.result.state, "fail");
+  assert.equal(failureKey([bad.result]), "https://bash.ws/id");
 });

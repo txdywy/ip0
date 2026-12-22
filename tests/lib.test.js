@@ -2,7 +2,7 @@ import { googleWireQuery } from "../public/endpoints.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  contains, countryCode, countryLabel, countryOfDetails, diagnose, readStun, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
+  contains, countryCode, countryLabel, countryOfDetails, diagnose, dnsLine, groupResolvers, readBashws, readStun, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
   networkDuration, speedOf,
 } from "../public/lib.js";
 
@@ -214,4 +214,37 @@ test("diagnose reports IPv6 that does not follow the IPv4 split", () => {
   assert.equal(line({ ...v4, overseas: row("8.8.8.8") }, v6("2408:8207::1", "2408:8207::1")).tone, "info");
   const direct = { domestic: v4.domestic, overseas: v4.domestic, google: error };
   assert.ok(diagnose(direct, {}, undefined, { hidePlaces: true }).every(({ text }) => !text.includes("大陆")));
+});
+
+test("reads resolver addresses and explains where they are compared with the exits", () => {
+  const entry = (type, ip, country, asn) => ({ type, ip, country, asn, org: "x" });
+  const servers = readBashws([entry("ip", "34.1.1.1", "us", "AS1 Own"), entry("dns", "8.8.8.8", "us", "AS15169 Google LLC"),
+    entry("dns", "2606:4700::1", "us", "AS15169 Google LLC"), entry("dns", "10.0.0.1", "", ""), entry("conclusion", "DNS may be leaking.", "", "")]);
+  assert.deepEqual(servers.map(({ ip, code, network }) => [ip, code, network]),
+    [["8.8.8.8", "US", "Google LLC · AS15169"], ["2606:4700::1", "US", "Google LLC · AS15169"], ["10.0.0.1", "", "x"]]);
+  assert.deepEqual(groupResolvers(servers), [
+    { text: "美国 · Google LLC · AS15169", flag: flagEmoji("US"), ips: ["8.8.8.8", "2606:4700::1"] },
+    { text: "内网地址", flag: "", ips: ["10.0.0.1"] },
+  ]);
+  for (const nothing of [undefined, null, {}, [null, "x"]]) assert.deepEqual(readBashws(nothing), []);
+
+  const at = (...codes) => codes.map((code) => ({ code }));
+  const split = { domestic: "CN", overseas: "US" };
+  const leak = dnsLine(at("CN", "CN"), split);
+  assert.equal(leak.tone, "warn");
+  assert.match(leak.text, /^DNS 服务器在中国，海外出口在美国：.*可能没有经过代理解析/);
+  assert.match(dnsLine(at("CN", "US"), split).text, /^部分 DNS/);
+  // A global proxy hides the domestic exit, so the mainland resolver alone gives it away.
+  assert.equal(dnsLine(at("CN"), { domestic: "US", overseas: "US" }).tone, "warn");
+  assert.equal(dnsLine(at("DE"), { domestic: "DE", overseas: "US" }).tone, "warn");
+  assert.deepEqual(dnsLine(at("US"), split), { tone: "info", text: "DNS 服务器和海外出口都在美国" });
+  assert.equal(dnsLine(at("CN"), { domestic: "CN", overseas: "CN" }).tone, "info");
+  const nearby = dnsLine(at("US", "US"), { domestic: "CN", overseas: "HK" });
+  assert.equal(nearby.tone, "info");
+  assert.match(nearby.text, /就近的节点，不代表有问题/);
+  // Say nothing without both sides, and never name a place in a redacted report.
+  assert.equal(dnsLine(at(""), split), null);
+  assert.equal(dnsLine([], split), null);
+  assert.equal(dnsLine(at("CN"), { domestic: "CN" }), null);
+  for (const codes of [["CN"], ["US"], ["SG"]]) assert.doesNotMatch(dnsLine(at(...codes), split, { hidePlaces: true }).text, /中国|美国|新加坡/);
 });
