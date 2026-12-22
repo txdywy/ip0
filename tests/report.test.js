@@ -52,4 +52,10 @@ test("a re-check lists what changed, or hints at reused connections when nothing
   rows[1].state = "loading";
   assert.doesNotMatch(reportText(rows, options), /与上次/);
   assert.doesNotMatch(reportText([row("domestic", "8.8.4.4")], options), /与上次/);
+  // A blocked endpoint that answers after switching on a proxy is a change, even if the rest is the same.
+  rows[1].state = "success";
+  rows[1].previous = {};
+  assert.match(reportText(rows, options), /与上次检测相比，海外 IPv4 新取得 8\.8\.8\.8$/);
+  Object.assign(rows[1], { previous: rows[1].result, result: null, state: "error", failure: "未测到 IP" });
+  assert.match(reportText(rows, options), /与上次检测相比，海外 IPv4 这次没有取得结果$/);
 });

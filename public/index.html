@@ -21,13 +21,13 @@
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="preload" href="./assets/style.d8e5c517ce.css" as="style">
-  <link rel="modulepreload" href="./assets/lib.9cacf9837d.js">
-  <link rel="modulepreload" href="./assets/endpoints.9088e52872.js">
+  <link rel="modulepreload" href="./assets/lib.89a7a73f39.js">
+  <link rel="modulepreload" href="./assets/endpoints.bbbe51f1c2.js">
   <link rel="modulepreload" href="./assets/probe-runner.92a7226d62.js">
-  <link rel="modulepreload" href="./assets/report.645a92aea1.js">
+  <link rel="modulepreload" href="./assets/report.04a4826529.js">
   <link rel="preconnect" href="https://ipwho.is" crossorigin>
   <script async src="./assets/analytics.74bd343eff.js"></script>
-  <script type="module" src="./assets/app.9d018afc01.js"></script>
+  <script type="module" src="./assets/app.a4fd23065f.js"></script>
   <noscript><link rel="stylesheet" href="./assets/style.d8e5c517ce.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
@@ -435,7 +435,7 @@
       <div>
         <p>浏览器访问不同目的地时，可能使用不同出口。IPv4 和 IPv6 分别发起请求。未取得结果也可能是端点暂时不可用。</p>
         <p>第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。<code>dns.google</code> 同时有 IPv4 和 IPv6 地址，两行共用这一次请求，它返回哪一类地址，就计入哪一行；IPv4 行没拿到结果时改用 <code>8.8.8.8</code>，这是 IP 地址，按域名分流的代理规则对它不起作用。</p>
-        <p>每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效，每行最多等 10 秒。</p>
+        <p>每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效。主检测每行最多等 10 秒。</p>
         <p>刚切换代理节点就重新检测，结果可能还是旧出口：浏览器会继续使用已经建立的连接，网页无法关闭它们。可在代理软件里断开现有连接，或重开浏览器后再测。重新检测完成后，“分流诊断”会列出与上次相比的变化。</p>
         <p>延迟标签显示浏览器从发出请求到收到回显的耗时，可能包含 DNS 解析、建立连接和代理转发。第二次回显与首次一致时显示复测耗时，否则显示首次耗时。</p>
         <p>“更多检测”里，AWS IPv6 使用双栈端点。如果本次走了 IPv4，页面会标明 IPv6 未验证。Cloudflare 优先按 IP 地址请求公共 DNS 的 trace 页面，两个 IP 都失败时才改用域名。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。结果会显示接入节点和 WARP 状态。</p>

@@ -167,11 +167,12 @@ export function countryOfDetails(details) {
 }
 
 export function countryLabel(code) {
+  // Firefox before 86 has no Intl.DisplayNames; the first alias of a code is its Chinese name.
   if (code === "HK" || code === "MO") return code === "HK" ? "中国香港" : "中国澳门";
   try {
     return new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(code);
   } catch {
-    return code;
+    return Object.keys(countryAliases).find((name) => countryAliases[name] === code) ?? code;
   }
 }
 
@@ -378,7 +379,7 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip, { hidePlaces = f
       lines.push({ tone: "info", text: `${peers.map(([label]) => label).join("、")}出口未落在 Google DNS 回显网段内${via}` });
     }
   } else if (rows.google?.state === "error") {
-    lines.push({ tone: "info", text: "未取得 Google DNS 回显网段" + (rows.overseas?.country === "CN" ? "。中国大陆直连通常访问不到 Google，属于正常情况" : "") });
+    lines.push({ tone: "info", text: "未取得 Google DNS 回显网段" + (rows.overseas?.country === "CN" && !hidePlaces ? "。中国大陆直连通常访问不到 Google，属于正常情况" : "") });
   }
 
   for (const [group, label] of [["aws", "AWS"], ["cloudflare", "Cloudflare"]]) {
@@ -398,11 +399,12 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip, { hidePlaces = f
   const v6 = (group) => comparable(ipv6[group]);
   if (v6("domestic") && v6("overseas")) {
     const split = ok("domestic") && ok("overseas") && ok("domestic").ip !== ok("overseas").ip
-      && !(rows.domestic.country && rows.domestic.country === rows.overseas.country);
+      // Two exits in one country, or in unknown places, may just be one carrier's address pool.
+      && rows.domestic.country && rows.overseas.country && rows.domestic.country !== rows.overseas.country;
     if (!sameExit(v6("domestic"), v6("overseas"))) lines.push({ tone: "info", text: "IPv6 的国内和海外检测使用不同出口" });
     else if (split) lines.push({ tone: "warn", text: "IPv4 分了出口，IPv6 的国内和海外却是同一个出口：访问支持 IPv6 的网站时，流量可能绕开分流规则" });
     else lines.push({ tone: "info", text: "IPv6 的国内和海外检测使用同一个出口" });
-  } else if (["domestic", "overseas", "google"].every((group) => ipv6[group]?.state === "error")
+  } else if ((ok("domestic") || ok("overseas")) && ["domestic", "overseas", "google"].every((group) => ipv6[group]?.state === "error")
     && !Object.values(ipv6).some((row) => row?.state === "success")) {
     lines.push({ tone: "info", text: "没有检测到 IPv6，当前网络或代理可能只支持 IPv4" });
   }

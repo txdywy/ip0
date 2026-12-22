@@ -659,7 +659,6 @@ function updateMainSummary(prefix) {
   const ipv4 = tally(mainRows.filter((probe) => probe.family === "IPv4"));
   const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
   summary.textContent = checkedSummary = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text}`;
-  checkedAt = Date.now();
 }
 
 // Results describe the network at the time of the check. Say so when someone returns to an old page.
@@ -739,8 +738,8 @@ function checkRows(rows, panel, round, onDone = () => {}) {
   // Remember what this re-check replaces (see changeLine in report.js); rows left alone have no comparison.
   if (panel === "main") {
     for (const probe of mainRows) {
-      if (rows.includes(probe)) probe.previous = probe.result;
-      else if (probe.state !== "loading") probe.previous = null;
+      if (rows.includes(probe)) probe.previous = probe.result ?? (probe.state === "error" ? {} : null);
+      else if (retryingCards.size < 2) probe.previous = null; // Overlapping retries share one comparison.
     }
   }
   const starts = new Map([...early].map(([url, { started }]) => [url, started]));
@@ -772,6 +771,7 @@ async function runMainChecks(round) {
     await checkRows(mainRows, "main", round, markFinished);
     updateMainSummary(navigator.onLine === false && nothingMeasured() ? "设备当前离线，联网后会重新检测"
       : `检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    checkedAt = Date.now(); // A single card's retry leaves the other results as old as they were.
   } finally {
     summaryProgress.textContent = "";
     progress.dataset.state = "done";

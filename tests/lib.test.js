@@ -209,4 +209,9 @@ test("diagnose reports IPv6 that does not follow the IPv4 split", () => {
   assert.match(line(v4, { domestic: error, overseas: error, google: error }).text, /没有检测到 IPv6/);
   assert.equal(line(v4, { domestic: error, overseas: error, google: error, cloudflare: row("2606:4700::2") }), undefined);
   assert.equal(line(v4, { domestic: error, overseas: { state: "loading" }, google: error }), undefined);
+  assert.equal(line({ domestic: error, overseas: error }, { domestic: error, overseas: error, google: error }), undefined, "offline says nothing about IPv6");
+  // Without both places the two IPv4 exits could be one carrier's pool.
+  assert.equal(line({ ...v4, overseas: row("8.8.8.8") }, v6("2408:8207::1", "2408:8207::1")).tone, "info");
+  const direct = { domestic: v4.domestic, overseas: v4.domestic, google: error };
+  assert.ok(diagnose(direct, {}, undefined, { hidePlaces: true }).every(({ text }) => !text.includes("大陆")));
 });

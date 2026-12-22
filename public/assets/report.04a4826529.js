@@ -1,5 +1,5 @@
-import { diagnose, sameExit } from "./lib.9cacf9837d.js";
-import { extraGroups, groups } from "./endpoints.9088e52872.js";
+import { diagnose, sameExit } from "./lib.89a7a73f39.js";
+import { extraGroups, groups } from "./endpoints.bbbe51f1c2.js";
 
 export const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
 export const sampleDescriptions = {
@@ -17,15 +17,16 @@ export function notesFor(probe) {
 // Compared with the results a re-check replaced. An unchanged exit right after switching proxy
 // nodes usually means the browser reused its open connections, which pages cannot close.
 function changeLine(rows, display) {
-  const checked = rows.filter((p) => p.previous);
-  if (!checked.length || checked.some((p) => p.state === "loading")) return "";
-  const both = checked.filter((p) => p.result);
-  const changed = both.filter((p) => !sameExit(p.result, p.previous));
-  if (changed.length) {
-    return "与上次检测相比，" + changed.map((p) =>
-      `${groups[p.group]} ${p.family} 由 ${display(p.previous.ip)} 变为 ${display(p.result.ip)}`).join("，");
-  }
-  return both.length === checked.length
+  // `previous` is the replaced result, `{}` when that check found nothing, or null when not re-checked.
+  const checked = rows.filter((p) => p.previous && p.state !== "loading");
+  const changes = checked.map(({ group, family, previous, result }) => {
+    const name = `${groups[group]} ${family} `;
+    if (!previous.ip) return result ? `${name}新取得 ${display(result.ip)}` : "";
+    if (!result) return `${name}这次没有取得结果`;
+    return sameExit(result, previous) ? "" : `${name}由 ${display(previous.ip)} 变为 ${display(result.ip)}`;
+  }).filter(Boolean);
+  if (changes.length) return "与上次检测相比，" + changes.join("，");
+  return checked.some((p) => p.result) && !rows.some((p) => p.previous && p.state === "loading")
     ? "与上次检测相比没有变化。如果刚切换过代理节点，浏览器可能还在用旧连接，可在代理软件里断开现有连接，或重开浏览器后再测" : "";
 }
 
