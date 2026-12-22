@@ -287,6 +287,31 @@ export function readTrace(text) {
   };
 }
 
+// A list of { ip, country: "us", asn: "AS15169 Google LLC", type }; besides the resolvers ("dns") it holds
+// the visitor's own address and a conclusion.
+export const readBashws = (list) => (Array.isArray(list) ? list : []).flatMap((entry) => {
+  const address = entry?.type === "dns" ? parseIp(entry.ip) : null;
+  if (!address) return [];
+  const [, number, name] = String(entry.asn ?? "").match(/^(AS\d+)\s*(.*)$/) ?? [];
+  return [{
+    ...address,
+    code: /^[a-z]{2}$/i.test(entry.country ?? "") ? entry.country.toUpperCase() : "",
+    network: cleanParts([name || entry.org, number]).join(" · "),
+  }];
+});
+
+// A public DNS service answers from a dozen addresses at once; what matters is whose and where they are.
+export function groupResolvers(servers) {
+  const found = new Map();
+  for (const { ip, family, code, network } of servers) {
+    const special = reservedLabel({ ip, family });
+    const text = special || [code && countryLabel(code), network].filter(Boolean).join(" · ") || "归属地未知";
+    if (!found.has(text)) found.set(text, { text, flag: special ? "" : flagEmoji(code), ips: [] });
+    found.get(text).ips.push(ip);
+  }
+  return [...found.values()];
+}
+
 export const readText = (text) => ({ ip: String(text ?? "").trim() });
 
 export function readIpwho({ success, message, country, country_code, region, city, connection = {} } = {}) {
@@ -343,6 +368,27 @@ function placeLine(domestic, overseas, same, hidePlaces) {
   }
   if (domestic === overseas) return `按归属地库，两个出口都在${name(domestic) || "同一国家或地区"}，可能是运营商的多个出口，也可能是同地区的代理`;
   return hidePlaces ? "按归属地库，两个出口在不同的国家或地区" : `按归属地库，国内出口在${name(domestic)}，海外出口在${name(overseas)}`;
+}
+
+// Where the resolvers are compared with where overseas sites see the visitor. A resolver back in the
+// mainland, or beside the domestic exit, while overseas traffic leaves elsewhere means that somebody at
+// home still sees the names. Other mismatches are normal: public DNS answers from a nearby node.
+export function dnsLine(servers, { domestic, overseas }, { hidePlaces = false } = {}) {
+  const codes = servers.map(({ code }) => code).filter(Boolean);
+  if (!codes.length || !overseas) return null;
+  const names = [...new Set(codes)].map(countryLabel).join("、");
+  const abroad = countryLabel(overseas);
+  const home = codes.filter((code) => code !== overseas && (code === "CN" || code === domestic));
+  if (home.length) {
+    const some = home.length < codes.length ? "部分 " : "";
+    return { tone: "warn", text: hidePlaces ? `${some}DNS 服务器和海外出口不在同一个国家或地区，海外网站的域名可能没有经过代理解析`
+      : `${some}DNS 服务器在${[...new Set(home)].map(countryLabel).join("、")}，海外出口在${abroad}：海外网站的域名可能没有经过代理解析，这些服务器能看到你打开了哪些网站` };
+  }
+  if (codes.every((code) => code === overseas)) {
+    return { tone: "info", text: hidePlaces ? "DNS 服务器和海外出口在同一个国家或地区" : `DNS 服务器和海外出口都在${names}` };
+  }
+  return { tone: "info", text: hidePlaces ? "DNS 服务器和海外出口在不同的国家或地区，公共 DNS 常用就近的节点，不代表有问题"
+    : `DNS 服务器在${names}，海外出口在${abroad}。公共 DNS 常用就近的节点，不代表有问题` };
 }
 
 // Compare observed exits of each family, plus WebRTC against the HTTP exits.

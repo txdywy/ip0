@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import test from "node:test";
-import { geoProviders, probes } from "../public/endpoints.js";
+import { dnsExit, geoProviders, probes } from "../public/endpoints.js";
 
 const read = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8");
 const headers = read("_headers");
@@ -39,10 +39,21 @@ test("CSP allows every probe and lookup host", () => {
     const { origin } = new URL(provider.url("192.0.2.1"));
     assert.ok(connect.includes(origin), `connect-src misses ${origin}`);
   }
+  for (const source of dnsExit.sources) assert.ok(connect.includes(source), `connect-src misses ${source}`);
+});
+
+test("the DNS exit check reads one ID and asks for distinct names inside the allowed hosts", () => {
+  assert.equal(dnsExit.id.read("c079b8b0670a4f31\n"), "c079b8b0670a4f31");
+  for (const bad of ["", "<html>", "a.b.c.d.e.f", "x".repeat(50)]) assert.equal(dnsExit.id.read(bad), undefined);
+  const names = dnsExit.names("c079b8b0670a4f31");
+  assert.equal(new Set(names).size, 6);
+  for (const url of names) assert.ok(new URL(url).hostname.endsWith(".c079b8b0670a4f31" + dnsExit.sources[1].slice("https://*".length)));
+  for (const { url } of [dnsExit.id, dnsExit.result("c079b8b0670a4f31")]) assert.equal(new URL(url).origin, dnsExit.sources[0]);
 });
 
 test("CSP does not keep hosts that are no longer used", () => {
   const used = new Set([
+    ...dnsExit.sources,
     ...providers.filter((provider) => !["frame", "stun"].includes(provider.request)).map((provider) => new URL(provider.url).origin),
     "https://speed.cloudflare.com/__down",
     "https://speed.cloudflare.com/__up",

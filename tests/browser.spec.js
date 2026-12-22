@@ -1608,3 +1608,55 @@ test("checks again by itself when a page opened offline gets its connection back
   await mainDone(page);
   await expect(page.locator("#overseas [data-ip]")).toHaveText("8.8.4.4");
 });
+
+test("the DNS exit check runs only when asked and warns about a resolver back home", async ({ context, page }) => {
+  const names = [];
+  const violations = [];
+  page.on("console", (message) => { if (/Content.Security.Policy/i.test(message.text())) violations.push(message.text()); });
+  let blocked = false;
+  await useFixtures(context, ({ hostname, pathname }) => {
+    if (hostname === "bash.ws" || hostname.endsWith(".bash.ws")) {
+      names.push(hostname + pathname);
+      if (blocked) return unavailable;
+      if (pathname === "/id") return txt("c079b8b0670a4f31\n");
+      if (hostname !== "bash.ws") return txt("");
+      return json([...["9.9.9.9", "9.9.9.10", "9.9.9.11", "2606:4700:4700:1234:5678:9abc:def0:1111"].map((ip) => ({ type: "dns", ip, country: "cn", asn: "AS4134 Example Telecom" })),
+        { type: "dns", ip: "8.8.8.8", country: "us", asn: "AS15169 Google LLC" }]);
+    }
+    if (hostname === "uapis.cn") return json({ ip: "45.76.10.20", region: "中国 上海", isp: "Example" });
+  });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page);
+  await mainDone(page);
+  await page.locator("#extra-panel > summary").click();
+  await expect(page.locator("#extra-count")).toHaveText(/已取得/);
+  expect(names).toEqual([]);
+  const button = page.locator("#run-dns");
+  await button.click();
+  await expect(page.locator("#dns-status")).toHaveText("测到 5 台 DNS 服务器");
+  await expect(page.locator("#dns-list li")).toHaveCount(2);
+  await expect(page.locator("#dns-list li").first()).toContainText("中国 · Example Telecom · AS4134");
+  await expect(page.locator("#dns-list li").first()).toContainText("9.9.9.9、9.9.9.10、9.9.9.11 等 4 台");
+  await expect(page.locator("#verdict-lines")).toContainText("部分 DNS 服务器在中国，海外出口在美国");
+  await expect(button).toBeFocused();
+  expect(names[0]).toBe("bash.ws/id");
+  expect(new Set(names.slice(1, 7).map((name) => name.split(".")[0])).size).toBe(6);
+  expect(names.at(-1)).toBe("bash.ws/dnsleak/test/c079b8b0670a4f31");
+  expect(violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  // A new round drops the answer without asking again.
+  await page.locator("#refresh").click();
+  await mainDone(page);
+  await expect(page.locator("#dns-list li")).toHaveCount(0);
+  await expect(page.locator("#dns-status")).toHaveText("出口已重新检测，DNS 需要再点一次");
+  await expect(page.locator("#verdict-lines")).not.toContainText("DNS 服务器");
+  expect(names.length).toBe(8);
+
+  // Not getting an answer says nothing about a leak.
+  blocked = true;
+  await button.click();
+  await expect(page.locator("#dns-status")).toHaveText("没有测到（bash.ws：HTTP 503）");
+  await expect(page.locator("#verdict-lines")).not.toContainText("DNS 服务器");
+  await expect(button).toBeEnabled();
+});

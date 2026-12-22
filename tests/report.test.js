@@ -59,3 +59,23 @@ test("a re-check lists what changed, or hints at reused connections when nothing
   Object.assign(rows[1], { previous: rows[1].result, result: null, state: "error", failure: "未测到 IP" });
   assert.match(reportText(rows, options), /与上次检测相比，海外 IPv4 这次没有取得结果$/);
 });
+
+test("the report lists the DNS exits, only as a count when redacted", () => {
+  const rows = [row("domestic", "8.8.4.4"), row("overseas", "8.8.8.8")];
+  rows[0].geo = { text: "secret home", code: "CN" };
+  rows[1].geo = { text: "secret away", code: "US" };
+  assert.match(reportText(rows, options), /DNS 出口：未检测/);
+  const servers = [{ ...getAddress("9.9.9.9"), code: "CN", network: "secret resolver" }, { ...getAddress("8.8.4.4"), code: "CN", network: "secret resolver" }];
+  const dns = { state: "success", servers, failure: "" };
+  const full = reportText(rows, { ...options, dns });
+  assert.match(full, /DNS 出口：🇨🇳 中国 · secret resolver（9\.9\.9\.9、8\.8\.4\.4）\n/);
+  assert.match(full, /DNS 服务器在中国，海外出口在美国/);
+  const safe = reportText(rows, { ...options, dns, safe: true });
+  assert.match(safe, /DNS 出口：2 台服务器\n/);
+  assert.match(safe, /可能没有经过代理解析/);
+  assert.doesNotMatch(safe, /secret|中国|美国|9\.9\.9/);
+  // The failure text names the service and carries timings, so only the full report may quote it.
+  const failed = { ...options, dns: { state: "error", servers: [], failure: "没有测到（host.test：网络失败（0.4 s））" } };
+  assert.match(reportText(rows, failed), /DNS 出口：没有测到（host\.test：网络失败（0\.4 s））/);
+  assert.match(reportText(rows, { ...failed, safe: true }), /DNS 出口：没有测到\n/);
+});

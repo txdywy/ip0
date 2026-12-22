@@ -4,8 +4,9 @@ import { randomBytes } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 import { pathToFileURL } from "node:url";
-import { geoProviders, probes } from "../public/endpoints.js";
+import { dnsExit, geoProviders, probes } from "../public/endpoints.js";
 import { echoAddress, getAddress, isDnsMessage, reservedLabel } from "../public/lib.js";
+import { findResolvers } from "../public/probe-runner.js";
 
 const origin = "https://ip0.hackx64.eu.org";
 const timeoutMs = 10000; // Same HTTP budget as the page.
@@ -165,6 +166,7 @@ export async function runHealthChecks({
   ipv6 = runnerHasIPv6(),
   probeGroups = probes,
   geo = geoProviders,
+  dns = dnsExit,
   retryMs = 15000,
 } = {}) {
   const rows = [];
@@ -183,6 +185,9 @@ export async function runHealthChecks({
   }
   for (const provider of geo) rows.push({ name: `归属地 ${provider.host}`, url: provider.url("8.8.8.8"), provider, geo: true });
 
+  // The whole check in miniature: an ID, the names, the list. The row keeps the URL that never changes.
+  if (dns) rows.push({ name: `DNS 出口 ${dns.host}`, url: dns.id.url, provider: dns, dns: true });
+
   async function check({ provider, ...row }) {
     const isStun = provider.request === "stun";
     const family = provider.stack;
@@ -194,7 +199,9 @@ export async function runHealthChecks({
         const result = await stun(provider);
         return { ...details, ...result, elapsedMs: Math.round(performance.now() - start) };
       }
-      const data = await fetchFor(row.geo ? { url: row.url } : provider, request);
+      const data = await (row.dns
+        ? findResolvers(provider, { ask: (step) => fetchFor(step, request), touch: (url) => request(url, { signal: AbortSignal.timeout(timeoutMs) }).catch(() => undefined) })
+        : fetchFor(row.geo ? { url: row.url } : provider, request));
       const elapsed = performance.now() - start;
       details.elapsedMs = Math.round(elapsed);
       if (elapsed >= timeoutMs) throw new DOMException("HTTP deadline", "TimeoutError");
@@ -202,6 +209,9 @@ export async function runHealthChecks({
         const { place } = provider.read(data);
         if (!place.some(Boolean)) throw new Error("没有返回地区信息");
         return { ...details, state: "ok", note: place.filter(Boolean).join(" ") };
+      }
+      if (row.dns) {
+        return { ...details, state: "ok", note: `回显 ${data.length} 台 DNS 服务器` };
       }
       let address;
       let ip;

@@ -1,4 +1,4 @@
-import { diagnose, sameExit } from "./lib.js";
+import { diagnose, dnsLine, groupResolvers, sameExit } from "./lib.js";
 import { extraGroups, groups } from "./endpoints.js";
 
 export const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
@@ -30,7 +30,7 @@ function changeLine(rows, display) {
     ? "与上次检测相比没有变化。如果刚切换过代理节点，浏览器可能还在用旧连接，可在代理软件里断开现有连接，或重开浏览器后再测" : "";
 }
 
-export function verdictFor(rows, round, mask) {
+export function verdictFor(rows, round, mask, dns) {
   const familyRows = (family) => Object.fromEntries(rows
     .filter((p) => p.family === family && p.round === round)
     .map((p) => [p.group, {
@@ -40,7 +40,12 @@ export function verdictFor(rows, round, mask) {
       result: p.result,
       literalHost: !mask && p.provider?.literal ? hostOf(p.provider) : "",
     }]));
-  const lines = diagnose(familyRows("IPv4"), familyRows("IPv6"), mask, { hidePlaces: !!mask });
+  const [ipv4, ipv6] = [familyRows("IPv4"), familyRows("IPv6")];
+  const hide = { hidePlaces: !!mask };
+  const lines = diagnose(ipv4, ipv6, mask, hide);
+  const country = (group) => ipv4[group]?.country || ipv6[group]?.country;
+  const resolved = dns && dnsLine(dns.servers, { domestic: country("domestic"), overseas: country("overseas") }, hide);
+  if (resolved) lines.push(resolved);
   const change = changeLine(rows.filter((p) => p.round === round), mask ?? ((ip) => ip));
   if (change) lines.push({ tone: "info", text: change });
   const changed = rows.filter(p => p.round === round && p.sample?.state === "changed");
@@ -52,9 +57,11 @@ export function verdictFor(rows, round, mask) {
   return lines;
 }
 
+export const noDns = { state: "idle", servers: [], failure: "" };
+
 // Redaction uses an allowlist: never copy free-form provider data, error notes,
 // timestamps, geographic details or endpoint addresses into a shared report.
-export function reportText(rows, { round, busy, webrtcEnabled, safe }) {
+export function reportText(rows, { round, busy, webrtcEnabled, safe, dns = noDns }) {
   const labels = new Map();
   function alias(ip) {
     if (!labels.has(ip)) labels.set(ip, (ip.includes("/") ? "网段" : "地址") + (labels.size + 1));
@@ -89,7 +96,11 @@ export function reportText(rows, { round, busy, webrtcEnabled, safe }) {
       }
     }
   }
-  const verdict = verdictFor(rows, round, safe ? alias : undefined);
+  const { state, servers } = dns;
+  if (state !== "success") lines.push("DNS 出口：" + ({ idle: "未检测", loading: "检测中" }[state] ?? (safe ? "没有测到" : dns.failure)));
+  else if (safe) lines.push(`DNS 出口：${servers.length} 台服务器`);
+  else for (const { text, flag, ips } of groupResolvers(servers)) lines.push(`DNS 出口：${flag ? flag + " " : ""}${text}（${ips.join("、")}）`);
+  const verdict = verdictFor(rows, round, safe ? alias : undefined, dns);
   if (verdict.length) lines.push("", "【诊断】", ...verdict.map(({ text }) => "· " + text));
   return lines.join("\n");
 }
