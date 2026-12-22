@@ -15,7 +15,9 @@ class AddressFamilyMismatch extends Error {
 }
 
 // Each detection owns its dual-stack requests, including concurrent card retries.
-export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0) {
+// budgetMs caps a row's hedged endpoints together: without it a third endpoint started at 5 s would
+// hold the row (and the whole round) for 15 s when all of them are blocked.
+export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0, budgetMs = 10000) {
   const shared = new Map();
 
   async function fetchShared(provider, signal) {
@@ -54,43 +56,58 @@ export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0)
 
   // Slow endpoints can overlap. A last resort starts only after all earlier attempts fail.
   return function race({ providers, family }, onAttempt) {
-    const controller = new AbortController();
+    const hedged = new AbortController();
+    const last = new AbortController();
     const failures = new Map();
+    const running = new Set();
     let next = 0;
-    let pending = 0;
     let settled = false;
     let hedge;
+    let budget;
 
     return new Promise((resolve) => {
       function finish(outcome) {
         settled = true;
         clearTimeout(hedge);
-        controller.abort();
+        clearTimeout(budget);
+        hedged.abort();
+        last.abort();
         resolve({ ...outcome, failures });
       }
 
-      function launch(hedged = false) {
+      // The shared time is up: give up on every hedged endpoint, then let a last resort have its turn.
+      function expire() {
+        for (; providers[next] && !providers[next].lastResort; next += 1) failures.set(next, new Error("未开始"));
+        for (const index of running) {
+          if (providers[index].lastResort) continue;
+          running.delete(index);
+          failures.set(index, new Error("请求超时"));
+        }
+        hedged.abort();
+        launch();
+      }
+
+      function launch(hedging = false) {
         clearTimeout(hedge);
         if (settled) return;
         const provider = providers[next];
         if (!provider) {
-          if (pending === 0) finish({});
+          if (!running.size) finish({});
           return;
         }
-        if (provider.lastResort && (hedged || pending > 0)) return;
+        if (provider.lastResort && (hedging || running.size)) return;
 
         const index = next++;
-        pending += 1;
+        running.add(index);
         const delay = Math.max(0, hedgeMs - earlyElapsed(provider));
         onAttempt(index, provider);
-        attempt(provider, family, controller.signal).then(
+        attempt(provider, family, (provider.lastResort ? last : hedged).signal).then(
           (result) => {
-            if (settled) result.dispose?.();
+            if (settled || !running.has(index)) result.dispose?.();
             else finish({ result, provider, index });
           },
           (error) => {
-            pending -= 1;
-            if (settled) return;
+            if (settled || !running.delete(index)) return;
             failures.set(index, error);
             launch();
           },
@@ -98,6 +115,9 @@ export function createProbeRunner(fetchAddress, hedgeMs, earlyElapsed = () => 0)
         hedge = setTimeout(() => launch(true), delay);
       }
 
+      // On a slow link the early request can be old before this module runs. Count at most one hedge
+      // delay of it, so the fallbacks get the same time as in any other round.
+      budget = setTimeout(expire, budgetMs - Math.min(hedgeMs, earlyElapsed(providers[0])));
       launch();
     });
   };

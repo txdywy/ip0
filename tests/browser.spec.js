@@ -9,6 +9,8 @@ const files = new Map([
   ["/robots.txt", "robots.txt"],
   ["/sitemap.xml", "sitemap.xml"],
   ["/llms.txt", "llms.txt"],
+  ["/og.png", "og.png"],
+  ["/apple-touch-icon.png", "apple-touch-icon.png"],
   ...["app.js", "lib.js", "endpoints.js", "probe-runner.js", "analytics.js", "style.css", "favicon.svg", "sw.js", "fonts/TwemojiCountryFlags.woff2"]
     .map((file) => ["/" + file, file]),
 ]);
@@ -20,6 +22,7 @@ const types = {
   xml: "application/xml; charset=utf-8",
   svg: "image/svg+xml",
   woff2: "font/woff2",
+  png: "image/png",
 };
 const unavailable = { status: 503, body: "fixture unavailable" };
 const json = (value) => ({ contentType: "application/json", body: JSON.stringify(value) });
@@ -575,7 +578,7 @@ test("reports the current check status and the reasons for unavailable results",
   await expect(page.locator("#extra-count")).toHaveAttribute("data-state", "partial");
   await copy.click();
   await expect(report).not.toHaveValue(/检测仍在进行/);
-  await expect(report).toHaveValue(/AWS IPv6：IPv6 未验证\s+checkip.global.api.aws（连接走了 IPv4）/);
+  await expect(report).toHaveValue(/AWS IPv6：IPv6 未验证\s+checkip.global.api.aws：连接走了 IPv4/);
   await expect(report).toHaveValue(/WebRTC IPv6：未启用/);
 
   await page.locator("#refresh").click();
@@ -1503,4 +1506,100 @@ test("domestic IPv4 falls back to DNSPod when uapis.cn fails and ipip.net withho
   await expect(page.locator("#domestic [data-ip]")).toHaveText("45.76.10.20");
   await expect(page.locator("#domestic [data-source]")).toHaveText("ipv4.ddnspod.com");
   await expect(page.locator("#domestic [data-status]")).toHaveText("备用端点取得 IP");
+});
+
+test("a Hong Kong exit gets its own flag and the diagnosis names both places", async ({ context, page }) => {
+  await useFixtures(context, ({ hostname, pathname }) => {
+    if (hostname === "uapis.cn") return json({ ip: "45.76.10.20", region: "中国 香港 香港", isp: "Example" });
+    if (hostname === "ipwho.is" && pathname === "/8.8.4.4") return json({ success: true, country: "日本", country_code: "JP" });
+  });
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("#domestic [data-flag]")).toHaveText("🇭🇰");
+  const lines = page.locator("#verdict-lines li");
+  await expect(lines.nth(1)).toHaveText("按归属地库，国内出口在中国香港，海外出口在日本");
+  await expect(lines.filter({ hasText: "与上次" })).toHaveCount(0);
+});
+
+test("a re-check compares with the results it replaced", async ({ context, page }) => {
+  let ip = "8.8.4.4";
+  await useFixtures(context, ({ hostname }) => (hostname === "api.ipify.org" ? json({ ip }) : undefined));
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("#boot")).toHaveCount(0);
+  const line = page.locator("#verdict-lines li").filter({ hasText: "与上次" });
+  await page.locator("#refresh").click();
+  await expect(line).toContainText("没有变化");
+  await expect(line).toContainText("旧连接");
+  ip = "8.8.8.8";
+  await page.locator("#overseas .retry").click();
+  await expect(line).toHaveText("与上次检测相比，海外 IPv4 由 8.8.4.4 变为 8.8.8.8");
+  // Retrying another card compares that card only.
+  await page.locator("#domestic .retry").click();
+  await expect(line).toContainText("没有变化");
+});
+
+test("a speed test waits for the exit checks, and re-checks wait for the speed test", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  const followUp = Promise.withResolvers();
+  await useFixtures(context, async ({ hostname }, count) => {
+    if (hostname === "api.ipify.org" && count === 2) {
+      followUp.resolve();
+      await release.promise;
+    }
+  });
+  await context.route("**/vendor/cloudflare-speedtest-1.17.0/speedtest.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: fakeCloudflare({ download: 50e6, upload: 20e6, latency: 9, jitter: 1 }, [{ bps: 50e6, duration: 200 }]),
+  }));
+  await open(page);
+  await followUp.promise;
+  const card = page.locator('[data-speed-engine="cloudflare"]');
+  try {
+    await mainDone(page);
+    await card.locator("summary").click();
+    await card.locator("[data-speed-start]").click();
+    await expect(card.locator("[data-speed-status]")).toHaveText("先等出口检测结束，以免互相影响…");
+    await expect(page.locator("#refresh")).toBeDisabled();
+    expect(await page.evaluate(() => "fixtureSpeed" in window)).toBe(false);
+  } finally {
+    release.resolve();
+  }
+  await page.waitForFunction(() => window.fixtureSpeed);
+  await expect(page.locator("#refresh")).toBeDisabled();
+  await expect(page.locator("#overseas .retry")).toBeDisabled();
+  await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect(page.locator("#refresh")).toBeEnabled();
+  await expect(page.locator("#overseas .retry")).toBeEnabled();
+});
+
+test("returning to an old page says how old the results are", async ({ context, page }) => {
+  await useFixtures(context);
+  const now = new Date("2026-11-23T00:00:00Z");
+  await page.clock.setFixedTime(now);
+  await open(page);
+  await mainDone(page);
+  const show = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.clock.setFixedTime(new Date(now.getTime() + 9 * 60_000));
+  await show();
+  await expect(page.locator("#summary")).not.toContainText("前的结果");
+  for (const [minutes, text] of [[25, "这是 25 分钟前的结果"], [180, "这是 3 小时前的结果"]]) {
+    await page.clock.setFixedTime(new Date(now.getTime() + minutes * 60_000));
+    await show();
+    await expect(page.locator("#summary")).toContainText(text);
+  }
+  await expect(page.locator("#summary")).toHaveText(/^检测完成(?:(?!前的结果).)*前的结果(?:(?!前的结果).)*$/);
+});
+
+test("checks again by itself when a page opened offline gets its connection back", async ({ context, page }) => {
+  let online = false;
+  await useFixtures(context, () => (online ? undefined : unavailable));
+  await context.addInitScript(() => Object.defineProperty(navigator, "onLine", { configurable: true, get: () => !!window.fixtureOnline }));
+  await open(page);
+  await expect(page.locator("#summary")).toContainText("设备当前离线");
+  await expect(page.locator("#ipv6-count")).toHaveText("未检测到 IPv6");
+  online = true;
+  await page.evaluate(() => { window.fixtureOnline = true; window.dispatchEvent(new Event("online")); });
+  await mainDone(page);
+  await expect(page.locator("#overseas [data-ip]")).toHaveText("8.8.4.4");
 });

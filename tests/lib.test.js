@@ -2,7 +2,7 @@ import { googleWireQuery } from "../public/endpoints.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  contains, countryCode, diagnose, readStun, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
+  contains, countryCode, countryLabel, countryOfDetails, diagnose, readStun, reservedLabel, flagEmoji, formatPlace, getAddress, readGoogle, readGoogleWire, readIpapi, readIpwho, readText, readTrace,
   networkDuration, speedOf,
 } from "../public/lib.js";
 
@@ -162,4 +162,51 @@ test("networkDuration reads this request's Resource Timing entry", () => {
   // A later request to the same URL that finished first is listed after this one.
   assert.equal(networkDuration([{ startTime: 500.2, responseEnd: 900 }, { startTime: 650, responseEnd: 700 }], 500), 400);
   assert.equal(networkDuration([{ startTime: 650, responseEnd: 700 }], 500), null, "not this request's entry");
+});
+
+test("domestic echoes file Hong Kong, Macau and Taiwan under 中国; the flag must not", () => {
+  const cases = [
+    [["中国 香港 香港", "PCCW"], "HK"], [["中国", "香港", "电讯盈科"], "HK"], [["中国", "澳门"], "MO"], [["中国 台湾 台北"], "TW"],
+    [["中国 上海 上海", "电信"], "CN"], [["中国"], "CN"], [["美国 Iowa Council Bluffs"], "US"], [["香港"], "HK"], [[], ""],
+  ];
+  for (const [details, code] of cases) assert.equal(countryOfDetails(details), code, details.join("/"));
+  assert.equal(countryLabel("HK"), "中国香港");
+  assert.equal(countryLabel("US"), "美国");
+});
+
+test("diagnose says where the exits are, and keeps places out of a redacted report", () => {
+  const row = (ip, country) => ({ state: "success", result: getAddress(ip), country });
+  const place = (domestic, overseas, options) => diagnose({ domestic, overseas }, {}, undefined, options)[1]?.text;
+  const cn = row("114.114.114.114", "CN"), us = row("8.8.8.8", "US");
+  assert.equal(place(cn, us), "按归属地库，国内出口在中国，海外出口在美国");
+  assert.equal(place(cn, us, { hidePlaces: true }), "按归属地库，两个出口在不同的国家或地区");
+  assert.match(place(cn, cn), /没有经过境外代理/);
+  assert.equal(place(us, us), "国内服务看到的也是美国的地址");
+  assert.equal(place(us, us, { hidePlaces: true }), undefined);
+  assert.match(place(cn, row("114.114.115.115", "CN")), /都在中国，可能是运营商的多个出口/);
+  assert.equal(place(cn, row("8.8.8.8")), undefined, "one unknown place gives no conclusion");
+  assert.equal(place(row("8.8.8.8", "CN"), us), undefined, "databases that disagree about one address give no conclusion");
+});
+
+test("diagnose reports IPv6 that does not follow the IPv4 split", () => {
+  const row = (ip, country) => ({ state: "success", result: getAddress(ip), country });
+  const v4 = { domestic: row("114.114.114.114", "CN"), overseas: row("8.8.8.8", "US") };
+  const v6 = (a, b) => ({ domestic: row(a), overseas: row(b) });
+  const line = (rows, ipv6) => diagnose(rows, ipv6).find(({ text }) => text.includes("IPv6"));
+  // Same /64, different temporary address: still the same exit.
+  const bypass = line(v4, v6("2408:8207::1", "2408:8207::2"));
+  assert.equal(bypass.tone, "warn");
+  assert.match(bypass.text, /绕开分流规则/);
+  assert.equal(line(v4, v6("2408:8207::1", "2606:4700::2")).text, "IPv6 的国内和海外检测使用不同出口");
+  // Two exits of one carrier are not a proxy split, so IPv6 has nothing to bypass.
+  assert.equal(line({ ...v4, overseas: row("114.114.115.115", "CN") }, v6("2408:8207::1", "2408:8207::1")).tone, "info");
+  // WebRTC may expose another temporary address of the same /64.
+  const webrtc = diagnose({}, { ...v6("2408:8207::1", "2606:4700::2"), webrtc: row("2408:8207::9") }).at(-1);
+  assert.match(webrtc.text, /与国内检测出口一致/);
+  assert.match(diagnose({ ...v4, google: { state: "error" } })[2].text, /网段$/);
+  assert.match(diagnose({ domestic: v4.domestic, overseas: v4.domestic, google: { state: "error" } })[2].text, /属于正常情况/);
+  const error = { state: "error" };
+  assert.match(line(v4, { domestic: error, overseas: error, google: error }).text, /没有检测到 IPv6/);
+  assert.equal(line(v4, { domestic: error, overseas: error, google: error, cloudflare: row("2606:4700::2") }), undefined);
+  assert.equal(line(v4, { domestic: error, overseas: { state: "loading" }, google: error }), undefined);
 });

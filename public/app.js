@@ -1,5 +1,5 @@
 import { extraGroups, geoProviders, groups, probes } from "./endpoints.js";
-import { cleanParts, contains, countryCode, echoAddress, flagEmoji, formatPlace, isDnsMessage, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
+import { cleanParts, contains, countryOfDetails, echoAddress, flagEmoji, formatPlace, isDnsMessage, networkDuration, reservedLabel, retryableModule, speedOf } from "./lib.js";
 import { createProbeRunner, createStunPool } from "./probe-runner.js";
 import { hostOf, notesFor, reportText, sampleDescriptions, verdictFor } from "./report.js";
 
@@ -74,7 +74,8 @@ async function requestFrame(url, signal) {
         else resolve(value);
       }
       function onAbort() {
-        finish(signal.reason);
+        // AbortSignal.reason needs Chrome 98 or Safari 15.4; without an error this would resolve.
+        finish(signal.reason ?? new Error("已取消"));
       }
       function sendProbe() {
         if (sent) return;
@@ -155,7 +156,7 @@ function requestStun(url, signal, accept) {
       else resolve();
     }
     function onAbort() {
-      finish(signal.reason);
+      finish(signal.reason ?? new Error("已取消"));
     }
     connection.addEventListener("icecandidate", ({ candidate }) => {
       if (!candidate) return finish();
@@ -367,7 +368,7 @@ async function fetchGeo(ip) {
       const { data } = await request({ url: provider.url(ip) });
       const { code, place, network } = provider.read(data);
       const text = [formatPlace(place), ...cleanParts(network)].filter(Boolean).join(" · ");
-      if (text) return { text, host: provider.host, flag: flagEmoji(code) };
+      if (text) return { text, host: provider.host, flag: flagEmoji(code), code: code || "" };
     } catch (error) {
       if (error.status === 429 || (error.status === 403 && provider.host === "ipapi.is")) {
         const now = Date.now();
@@ -431,13 +432,12 @@ async function showGeo(probe) {
   }
   if (geoFromProbe && result.details.length) {
     // Domestic sources put the country first, e.g. "中国 上海" or ["中国", "上海", …].
-    const country = result.details[0].split(/\s+/)[0];
-    const code = countryCode(country);
+    const code = countryOfDetails(result.details);
     flag.textContent = prepareFlag(flagEmoji(code));
     text.textContent = result.details.join(" · ");
     source.textContent = geoFromProbe;
-    probe.geo = { text: text.textContent, flag: flag.textContent };
-    renderGlance();
+    probe.geo = { text: text.textContent, flag: flag.textContent, code };
+    renderVerdict();
     return;
   }
   geo.dataset.loading = "";
@@ -453,7 +453,7 @@ async function showGeo(probe) {
   source.textContent = info?.host ?? "";
   probe.geoStatus = info ? "" : "归属地查询失败";
   probe.geo = info;
-  renderGlance();
+  renderVerdict();
 }
 
 function showNotes(probe) {
@@ -536,6 +536,7 @@ async function testProbe(probe, race, round, onDone) {
   const sampling = new AbortController();
   probe.sampling = sampling;
   activeProbes += 1;
+  window.ip0MeasurementsDone = false;
   probe.round = round;
   probe.result = null;
   probe.geo = null;
@@ -586,7 +587,7 @@ async function testProbe(probe, race, round, onDone) {
       const mismatch = group === "aws" && probe.family === "IPv6" && outcome.failures.get(0)?.family === "IPv4";
       probe.failure = group === "webrtc" ? "未验证" : mismatch ? "IPv6 未验证" : "未测到" + kind;
       setStatus(status, probe.failure, mismatch ? "" : "error");
-      probe.notes = providers.map((provider, index) => `${hostOf(provider)}（${outcome.failures.get(index)?.message ?? "未响应"}）`);
+      probe.notes = providers.map((provider, index) => `${hostOf(provider)}：${outcome.failures.get(index)?.message ?? "未响应"}`);
       showNotes(probe);
       renderVerdict();
       return false;
@@ -657,7 +658,24 @@ function tally(rows) {
 function updateMainSummary(prefix) {
   const ipv4 = tally(mainRows.filter((probe) => probe.family === "IPv4"));
   const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
-  summary.textContent = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text}`;
+  summary.textContent = checkedSummary = `${prefix} · IPv4 已取得 ${ipv4.text} · IPv6 已取得 ${ipv6.text}`;
+  checkedAt = Date.now();
+}
+
+// Results describe the network at the time of the check. Say so when someone returns to an old page.
+// When the connection comes back, check again unasked only if there is no result to lose.
+const staleMs = 10 * 60 * 1000;
+let checkedAt = 0;
+let checkedSummary = "";
+function noteStale() {
+  if (!checkedAt || document.hidden || panelBusy("main")) return;
+  const minutes = Math.floor((Date.now() - checkedAt) / 60000);
+  if (minutes * 60000 < staleMs) return;
+  summary.textContent = `${checkedSummary} · 这是 ${minutes < 120 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`}前的结果，网络可能已变化，建议重新检测`;
+}
+const nothingMeasured = () => mainRows.every((probe) => !probe.result);
+function onOnline() {
+  if (checkedAt && nothingMeasured()) runChecks();
 }
 
 const runningPanels = new Set();
@@ -667,6 +685,8 @@ let currentRound = 0;
 let extraRoundRequested = 0;
 let webrtcEnabled = false;
 let webrtcPending = false;
+// A running speed test fills the line, so latencies measured meanwhile would be meaningless.
+let speedRunning = false;
 const visibleExtraRows = () => extraRows.filter(({ group }) => webrtcEnabled || group !== "webrtc");
 
 const panelFor = (card) => card.closest("#extra-panel") ? "extra" : "main";
@@ -685,17 +705,27 @@ function setDisabled(button, disabled) {
   }
 }
 
+// A queued round re-checks the whole extra panel; one more retry before it would only delay it.
+function canRetry(card) {
+  const panel = panelFor(card);
+  return !runningPanels.has(panel) && !retryingCards.has(card) && !(panel === "extra" && extraRoundRequested)
+    && (card.id !== "webrtc" || webrtcEnabled);
+}
+
 function updateControls() {
-  setDisabled(refresh, panelBusy("main"));
+  setDisabled(refresh, panelBusy("main") || speedRunning);
+  refresh.title = speedRunning ? "测速结束或停止后才能重新检测，以免延迟失真" : "";
   for (const button of retryButtons) {
     const card = button.closest(".card");
-    setDisabled(button, runningPanels.has(panelFor(card)) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled));
+    setDisabled(button, speedRunning || !canRetry(card));
   }
   if (runningPanels.has("main") || [...retryingCards].some((card) => card.closest("#ipv6-panel"))) {
     setStatus(ipv6Count, "检测中", "loading");
   } else {
     const ipv6 = tally(mainRows.filter((probe) => probe.family === "IPv6"));
-    setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
+    // Most often the network simply has no IPv6, which is not an error to alarm people with.
+    if (ipv6.state === "error") setStatus(ipv6Count, "未检测到 IPv6");
+    else setStatus(ipv6Count, `${ipv6.text} 已取得`, ipv6.state);
   }
   if (panelBusy("extra") || extraRoundRequested) {
     setStatus(extraCount, "检测中", "loading");
@@ -706,6 +736,13 @@ function updateControls() {
 }
 
 function checkRows(rows, panel, round, onDone = () => {}) {
+  // Remember what this re-check replaces (see changeLine in report.js); rows left alone have no comparison.
+  if (panel === "main") {
+    for (const probe of mainRows) {
+      if (rows.includes(probe)) probe.previous = probe.result;
+      else if (probe.state !== "loading") probe.previous = null;
+    }
+  }
   const starts = new Map([...early].map(([url, { started }]) => [url, started]));
   const stun = createStunPool(requestStun);
   const race = createProbeRunner((provider, signal) => fetchAddress(provider, signal, stun), hedgeMs, (provider) => {
@@ -733,7 +770,8 @@ async function runMainChecks(round) {
     early.get(providers[0].url)?.started ?? Infinity));
   try {
     await checkRows(mainRows, "main", round, markFinished);
-    updateMainSummary(`检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    updateMainSummary(navigator.onLine === false && nothingMeasured() ? "设备当前离线，联网后会重新检测"
+      : `检测完成，用时 ${((performance.now() - started) / 1000).toFixed(1)} s`);
   } finally {
     summaryProgress.textContent = "";
     progress.dataset.state = "done";
@@ -770,7 +808,7 @@ async function runExtraChecks(round) {
 }
 
 function runChecks(firstRun = false) {
-  if (panelBusy("main")) return;
+  if (panelBusy("main") || speedRunning) return;
   const round = ++currentRound;
   resetReports();
   if (panelBusy("extra")) {
@@ -800,7 +838,7 @@ function runChecks(firstRun = false) {
 // Re-run only the rows inside one card.
 async function retryCard(card, button) {
   const panel = panelFor(card);
-  if (runningPanels.has(panel) || retryingCards.has(card) || (card.id === "webrtc" && !webrtcEnabled)) return;
+  if (!canRetry(card)) return;
   const rows = addressRows.filter((probe) => card.contains(probe.row));
   resetReports();
   retryingCards.add(card);
@@ -923,7 +961,7 @@ function addRetryButton(card) {
   button.type = "button";
   button.className = "retry";
   button.title = "重新检测此项";
-  button.setAttribute("aria-label", `重新检测${heading.textContent}${card.closest("#ipv6-panel") ? " IPv6" : ""}`);
+  button.setAttribute("aria-label", `重新检测“${heading.textContent}${card.closest("#ipv6-panel") ? " IPv6" : ""}”`);
   button.innerHTML = retryIcon;
   button.addEventListener("click", () => retryCard(card, button));
   head.append(heading, button);
@@ -1072,6 +1110,13 @@ function startApp() {
     });
   }
   refresh.addEventListener("click", () => runChecks());
+  document.addEventListener("ip0:speed", ({ detail }) => {
+    speedRunning = detail;
+    updateControls();
+  });
+  document.addEventListener("visibilitychange", noteStale);
+  addEventListener("pageshow", noteStale);
+  addEventListener("online", onOnline);
   runChecks(true);
   // The inline loading script attaches style.css. If something blocked that script, attach it here.
   const preloadedStyle = document.querySelector('link[rel="preload"][as="style"]');

@@ -8,20 +8,27 @@
   <meta property="og:description" content="比较国内、海外、Google、AWS 和 Cloudflare 看到的公网出口 IP，检查代理分流是否生效。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ip0.hackx64.eu.org/">
+  <meta property="og:site_name" content="ip0">
+  <meta property="og:image" content="https://ip0.hackx64.eu.org/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ip0 出口 IP 检测：比较国内、海外和 Google 看到的出口">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://ip0.hackx64.eu.org/">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101b24">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/style.7abcc225c0.css" as="style">
-  <link rel="modulepreload" href="./assets/lib.a0f88cc25a.js">
-  <link rel="modulepreload" href="./assets/endpoints.9dff9c92db.js">
-  <link rel="modulepreload" href="./assets/probe-runner.4449fa17ff.js">
-  <link rel="modulepreload" href="./assets/report.9d4181d38d.js">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="preload" href="./assets/style.d8e5c517ce.css" as="style">
+  <link rel="modulepreload" href="./assets/lib.9cacf9837d.js">
+  <link rel="modulepreload" href="./assets/endpoints.9088e52872.js">
+  <link rel="modulepreload" href="./assets/probe-runner.92a7226d62.js">
+  <link rel="modulepreload" href="./assets/report.645a92aea1.js">
   <link rel="preconnect" href="https://ipwho.is" crossorigin>
   <script async src="./assets/analytics.74bd343eff.js"></script>
-  <script type="module" src="./assets/app.a6d15469f8.js"></script>
-  <noscript><link rel="stylesheet" href="./assets/style.7abcc225c0.css"></noscript>
+  <script type="module" src="./assets/app.9d018afc01.js"></script>
+  <noscript><link rel="stylesheet" href="./assets/style.d8e5c517ce.css"></noscript>
   <style>
     /* 首屏加载画面：随 HTML 一起到达，不等外部样式和脚本。 */
     .boot { display: none; }
@@ -428,11 +435,12 @@
       <div>
         <p>浏览器访问不同目的地时，可能使用不同出口。IPv4 和 IPv6 分别发起请求。未取得结果也可能是端点暂时不可用。</p>
         <p>第三栏显示 Google DNS 回显的客户端网段。完整 HTTPS 出口 IP 可在 Google Browserinfo 中查看。<code>dns.google</code> 同时有 IPv4 和 IPv6 地址，两行共用这一次请求，它返回哪一类地址，就计入哪一行；IPv4 行没拿到结果时改用 <code>8.8.8.8</code>，这是 IP 地址，按域名分流的代理规则对它不起作用。</p>
-        <p>每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效。</p>
+        <p>每张卡片右上角的 ↻ 按钮只重新检测这一项。主检测与“更多检测”各自完成。每行先请求主端点，失败或 2.5 秒未响应时尝试备用端点，先取得有效回显的结果生效，每行最多等 10 秒。</p>
+        <p>刚切换代理节点就重新检测，结果可能还是旧出口：浏览器会继续使用已经建立的连接，网页无法关闭它们。可在代理软件里断开现有连接，或重开浏览器后再测。重新检测完成后，“分流诊断”会列出与上次相比的变化。</p>
         <p>延迟标签显示浏览器从发出请求到收到回显的耗时，可能包含 DNS 解析、建立连接和代理转发。第二次回显与首次一致时显示复测耗时，否则显示首次耗时。</p>
         <p>“更多检测”里，AWS IPv6 使用双栈端点。如果本次走了 IPv4，页面会标明 IPv6 未验证。Cloudflare 优先按 IP 地址请求公共 DNS 的 trace 页面，两个 IP 都失败时才改用域名。按 IP 地址访问会跳过域名解析，仍可能经过按 IP 分流或全局代理。结果会显示接入节点和 WARP 状态。</p>
         <p>WebRTC 栏通过 Cloudflare 或 Google 的 STUN 服务分别检测 IPv4 和 IPv6。默认不发送 STUN 请求。手动启用后，每行显示本次取得的首个匹配地址。未取得回显时，该地址族标为“未验证”。</p>
-        <p>“分流诊断”比较各项检测实际取得的出口和 Google DNS 回显网段。特殊用途地址只作提示，不用于推断公网出口。不同服务回显不同不能单独证明代理失效。WebRTC 按地址族与对应的网页出口比较。“复制全部”含折叠项、完整地址、归属地、时间和诊断。“脱敏复制”使用代号表示地址和网段，省略归属地、精确耗时与时间。相同代号表示回显相同。</p>
+        <p>“分流诊断”比较各项检测实际取得的出口和 Google DNS 回显网段。两个出口的归属地都查到时，会说明它们在哪个国家或地区。IPv4 分了出口而 IPv6 没有时会提醒，因为浏览器访问支持 IPv6 的网站时常优先走 IPv6。特殊用途地址只作提示，不用于推断公网出口。不同服务回显不同不能单独证明代理失效。WebRTC 按地址族与对应的网页出口比较。“复制全部”含折叠项、完整地址、归属地、时间和诊断。“脱敏复制”使用代号表示地址和网段，省略归属地、精确耗时与时间。相同代号表示回显相同。</p>
         <p>归属地和运营商来自免费 IP 数据库 ipwho.is，查询失败时改用 ipapi.is；国内栏直接使用探测端点自带的归属地。Google 栏按网段的首个地址查询。</p>
         <p>浏览器向探测服务发送请求。WebRTC 不额外查询归属地。其他项目需要查询归属地时，检测到的 IP 会发送给 ipwho.is 或 ipapi.is。归属地缓存仅保留在当前页面的内存中，最多复用 24 小时。</p>
         <p>正式站使用 Google Analytics 和 Cloudflare Web Analytics 统计页面访问，检测出的 IP 和网段不作为统计事件发送。</p>

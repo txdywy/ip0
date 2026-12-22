@@ -1,4 +1,4 @@
-import { diagnose } from "./lib.js";
+import { diagnose, sameExit } from "./lib.js";
 import { extraGroups, groups } from "./endpoints.js";
 
 export const hostOf = (provider) => provider.host ?? new URL(provider.url).hostname;
@@ -14,16 +14,34 @@ export function notesFor(probe) {
   return [...(probe.result?.extra ?? []), ...probe.notes, ...probe.compareNotes].join("；");
 }
 
+// Compared with the results a re-check replaced. An unchanged exit right after switching proxy
+// nodes usually means the browser reused its open connections, which pages cannot close.
+function changeLine(rows, display) {
+  const checked = rows.filter((p) => p.previous);
+  if (!checked.length || checked.some((p) => p.state === "loading")) return "";
+  const both = checked.filter((p) => p.result);
+  const changed = both.filter((p) => !sameExit(p.result, p.previous));
+  if (changed.length) {
+    return "与上次检测相比，" + changed.map((p) =>
+      `${groups[p.group]} ${p.family} 由 ${display(p.previous.ip)} 变为 ${display(p.result.ip)}`).join("，");
+  }
+  return both.length === checked.length
+    ? "与上次检测相比没有变化。如果刚切换过代理节点，浏览器可能还在用旧连接，可在代理软件里断开现有连接，或重开浏览器后再测" : "";
+}
+
 export function verdictFor(rows, round, mask) {
   const familyRows = (family) => Object.fromEntries(rows
     .filter((p) => p.family === family && p.round === round)
     .map((p) => [p.group, {
       state: p.state,
       special: p.special,
+      country: p.geo?.code,
       result: p.result,
       literalHost: !mask && p.provider?.literal ? hostOf(p.provider) : "",
     }]));
-  const lines = diagnose(familyRows("IPv4"), familyRows("IPv6"), mask);
+  const lines = diagnose(familyRows("IPv4"), familyRows("IPv6"), mask, { hidePlaces: !!mask });
+  const change = changeLine(rows.filter((p) => p.round === round), mask ?? ((ip) => ip));
+  if (change) lines.push({ tone: "info", text: change });
   const changed = rows.filter(p => p.round === round && p.sample?.state === "changed");
   if (changed.length) {
     const labels = changed.map(p => groups[p.group] + " " + p.family);
