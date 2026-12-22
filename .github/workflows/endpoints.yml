@@ -29,19 +29,12 @@ jobs:
           node scripts/check-endpoints.js > report.md
           echo "status=$?" >> "$GITHUB_OUTPUT"
           cat report.md >> "$GITHUB_STEP_SUMMARY"
-      # Unverified runner paths appear in the summary without opening an issue.
-      # One open issue collects failures; later runs add a comment instead of a new issue.
-      - if: steps.check.outputs.status != '0'
-        env:
+      # Unverified runner paths appear in the summary without opening an issue. One open issue tracks
+      # the current failures: it gets a comment, and this run turns red, only when the set of failing
+      # endpoints changes. A known failure that nobody can fix from here must not drown out a new one.
+      - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="第三方端点巡检发现异常"
-          { cat report.md; echo; echo "运行记录：$RUN_URL"; } > body.md
-          number=$(gh issue list --state open --search "in:title $title" --json number --jq '.[0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body-file body.md
-          else
-            gh issue create --title "$title" --body-file body.md
-          fi
-          exit 1
+          STATUS: ${{ steps.check.outputs.status }}
+        run: node scripts/report-health.js report.md

@@ -1,8 +1,15 @@
 name: test
 
+# A pull request already tests its branch; running again for the push only doubled every run.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

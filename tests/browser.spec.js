@@ -1568,7 +1568,12 @@ test("a speed test waits for the exit checks, and re-checks wait for the speed t
   await page.waitForFunction(() => window.fixtureSpeed);
   await expect(page.locator("#refresh")).toBeDisabled();
   await expect(page.locator("#overseas .retry")).toBeDisabled();
+  // Enabling WebRTC now only queues it.
+  await page.locator("#extra-panel summary").click();
+  await page.locator("#enable-webrtc").click();
+  expect(await page.evaluate(() => window.fixtureStunRequests)).toEqual([]);
   await page.evaluate(() => window.fixtureSpeed.finish());
+  await expect.poll(() => page.evaluate(() => window.fixtureStunRequests.length)).toBeGreaterThan(0);
   await expect(page.locator("#refresh")).toBeEnabled();
   await expect(page.locator("#overseas .retry")).toBeEnabled();
 });

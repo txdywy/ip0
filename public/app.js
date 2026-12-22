@@ -782,7 +782,7 @@ async function runMainChecks(round) {
 }
 
 function startQueuedExtra() {
-  if (panelBusy("extra")) return;
+  if (panelBusy("extra") || speedRunning) return;
   if (extraRoundRequested) {
     const round = extraRoundRequested;
     extraRoundRequested = 0;
@@ -1112,6 +1112,7 @@ function startApp() {
   refresh.addEventListener("click", () => runChecks());
   document.addEventListener("ip0:speed", ({ detail }) => {
     speedRunning = detail;
+    startQueuedExtra(); // WebRTC enabled during the test, or a round that was still queued.
     updateControls();
   });
   document.addEventListener("visibilitychange", noteStale);
