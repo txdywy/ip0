@@ -81,6 +81,14 @@ button:disabled { cursor: default; }
 .route-summary strong { display: block; margin-top: .16rem; font-size: 1.4rem; }
 .route-arrow { color: var(--hero-line); font-size: 1.25rem; }
 #verdict-title { scroll-margin-top: 2rem; }
+.brand { display: flex; align-items: center; gap: 1.1rem; }
+.site-refresh { display: inline-flex; align-items: center; gap: .4rem; padding: .4rem .75rem; border: 1px solid var(--hero-muted); border-radius: .5rem; background: transparent; color: var(--hero-ink); font-size: .875rem; }
+.site-refresh[hidden] { display: none; }
+.site-refresh svg { width: 1rem; height: 1rem; }
+.site-refresh[aria-disabled="true"] { cursor: default; opacity: .75; }
+.site-refresh[aria-disabled="true"] svg { animation: spin .8s linear infinite; }
+.hero .site-refresh-status { display: block; margin-top: .5rem; font-size: .875rem; }
+.hero .site-refresh-status:empty { display: none; }
 .wordmark { font: 800 1.5rem / 1 var(--mono); text-decoration: none; }
 .wordmark span { color: #71e1c4; }
 h1 { margin: .8rem 0 .35rem; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.15; letter-spacing: -.04em; }
@@ -214,6 +222,7 @@ h3 { font-size: 1rem; }
 
 /* Fingers need more room than a mouse pointer. */
 @media (pointer: coarse) {
+  .site-refresh { min-height: 44px; padding-inline: .9rem; }
   .retry { width: 2.5rem; height: 2.5rem; margin: -.6rem -.6rem -.6rem 0; }
   .copy { min-width: 3.25rem; min-height: 2.5rem; margin-block: -.25rem; }
 }
@@ -229,6 +238,7 @@ h3 { font-size: 1rem; }
   .wrap { width: calc(100% - 2rem); }
   .hero-content { display: block; padding-block: 1rem .6rem; }
   .hero p { display: none; }
+  .brand { justify-content: space-between; }
   .route-summary { gap: .6rem; min-height: 44px; }
   .route-summary small, .route-summary strong { display: inline; font-size: .9rem; }
   .route-summary strong { margin-left: .75rem; }
@@ -241,6 +251,7 @@ h3 { font-size: 1rem; }
 /* Hover styles only where a pointer can hover; on touch screens they would stick after a tap. */
 @media (hover: hover) {
   .route-summary:hover strong { text-decoration: underline; text-underline-offset: .2em; }
+  .site-refresh:hover { border-color: var(--hero-line); }
   .primary:hover { background: var(--accent-hover); }
   .secondary:hover { border-color: var(--accent); }
   .retry:hover:not(:disabled) { border-color: var(--line); background: var(--ok); color: var(--accent); }

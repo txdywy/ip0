@@ -21,7 +21,7 @@ test("the generated module graph uses valid content hashes including deferred mo
   }
   const [, script] = read("index.html").match(/type="module" src="\.\/(assets\/app\.[^"]+\.js)"/);
   visit(script);
-  for (const stem of ["app", "endpoints", "lib", "speed", "probe-runner", "report"]) {
+  for (const stem of ["app", "endpoints", "lib", "speed", "probe-runner", "report", "refresh"]) {
     assert.ok([...seen].some(name => name.startsWith("assets/" + stem + ".")), stem);
   }
 });

@@ -28,6 +28,8 @@ const enableWebrtc = document.querySelector("#enable-webrtc");
 const runDns = document.querySelector("#run-dns");
 const dnsList = document.querySelector("#dns-list");
 const dnsStatus = document.querySelector("#dns-status");
+const siteRefresh = document.querySelector("#site-refresh");
+const siteRefreshStatus = document.querySelector("#site-refresh-status");
 
 function setStatus(element, text, state = "") {
   element.textContent = text;
@@ -1088,6 +1090,53 @@ function prepareFlag(emoji) {
   return emoji;
 }
 
+// The header's 强制刷新 replaces the site itself, unlike 重新检测. See refresh.js, fetched when it is pressed.
+const releaseKey = "ip0:release";
+const currentRelease = () => [document.querySelector('script[type="module"][src]'), document.querySelector('link[rel="preload"][as="style"]')]
+  .map((element) => element?.src || element?.href || "").sort().join(" ");
+const loadRefresh = retryableModule((suffix) => import("./refresh.js" + suffix));
+
+async function forceRefresh() {
+  // aria-disabled instead of disabled: the button keeps its focus, and a second tap does nothing.
+  if (siteRefresh.getAttribute("aria-disabled") === "true") return;
+  const label = siteRefresh.querySelector("span");
+  const settle = (text) => {
+    siteRefresh.removeAttribute("aria-disabled");
+    label.textContent = "强制刷新";
+    siteRefreshStatus.textContent = text;
+  };
+  siteRefresh.setAttribute("aria-disabled", "true");
+  label.textContent = "刷新中…";
+  siteRefreshStatus.textContent = "正在下载最新版…";
+  try {
+    if (navigator.onLine === false) throw new Error("offline");
+    const { refreshSite } = await loadRefresh();
+    const release = await refreshSite({
+      home: new URL("/", location.origin).href, fetch: fetch.bind(window), caches: window.caches, crypto: window.crypto, serviceWorker: navigator.serviceWorker,
+    });
+    try { sessionStorage.setItem(releaseKey, release); } catch {}
+  } catch {
+    settle(navigator.onLine === false ? "设备当前离线，页面保持原样。联网后可以再试。" : "没能下载到最新版，页面保持原样。请稍后再试。");
+    return;
+  }
+  siteRefreshStatus.textContent = "已下载，正在重新打开…";
+  setTimeout(() => settle("页面没有自动重新打开，请手动刷新一次。"), 10000); // Some in-app browsers ignore reload().
+  location.reload();
+}
+
+// After the reload, check which release opened instead of assuming that it worked.
+function reportRefresh() {
+  let expected = null;
+  try {
+    expected = sessionStorage.getItem(releaseKey);
+    sessionStorage.removeItem(releaseKey);
+  } catch {}
+  if (expected === null) return;
+  const current = expected === currentRelease();
+  siteRefreshStatus.textContent = current ? "已强制刷新，现在是最新版。" : "浏览器打开的仍是旧版，请关闭页面后重新打开。";
+  if (current) setTimeout(() => (siteRefreshStatus.textContent = ""), 8000);
+}
+
 let addressRows, mainRows, extraRows;
 // Do not dismiss the upgrade instructions on a browser that can parse modules
 // but lacks a required API.
@@ -1129,6 +1178,9 @@ function startApp() {
     startQueuedExtra();
   }, { once: true });
   runDns.addEventListener("click", checkDns);
+  siteRefresh.hidden = false;
+  siteRefresh.addEventListener("click", forceRefresh);
+  reportRefresh();
   // Fetch the controls only after someone opens a card. Starting a test is
   // still a separate action; a retry only recovers the controls.
   const loadSpeed = retryableModule((suffix) => import("./speed.js" + suffix));
