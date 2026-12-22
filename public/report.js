@@ -45,7 +45,7 @@ export function verdictFor(rows, round, mask, dns) {
   const lines = diagnose(ipv4, ipv6, mask, hide);
   const country = (group) => ipv4[group]?.country || ipv6[group]?.country;
   const resolved = dns && dnsLine(dns.servers, { domestic: country("domestic"), overseas: country("overseas") }, hide);
-  if (resolved) lines.push(resolved);
+  if (resolved) lines.push({ ...resolved, dns: true });
   const change = changeLine(rows.filter((p) => p.round === round), mask ?? ((ip) => ip));
   if (change) lines.push({ tone: "info", text: change });
   const changed = rows.filter(p => p.round === round && p.sample?.state === "changed");

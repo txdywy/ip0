@@ -141,6 +141,20 @@ test("legacy URL never serves new content with the old fingerprint", async () =>
   assert.equal(response.status, 503);
 });
 
+test("a home address with a #fragment still opens from the shell cache", async () => {
+  const code = "const revision = 1;";
+  let online = true;
+  const w = worker((url) => {
+    if (!online) throw new Error("offline");
+    return basic(url === home ? html(script(code)) : code);
+  });
+  await w.activate();
+  online = false;
+  const { response, lifetime } = w.request(home + "#domestic", "navigate");
+  assert.equal(await (await response).text(), html(script(code)));
+  await lifetime;
+});
+
 test("document params, probe iframe and external requests bypass the shell cache", () => {
   const w = worker(() => { throw new Error("Must not use network"); });
   for (const [url, mode] of [[home + "?v=0123456789", "navigate"], [home + "probe/", "navigate"], ["https://other.test/a.0123456789.js", "cors"]]) {

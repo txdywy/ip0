@@ -741,8 +741,12 @@ function updateControls() {
   if (panelBusy("extra") || extraRoundRequested) {
     setStatus(extraCount, "检测中", "loading");
   } else {
-    const extra = tally(visibleExtraRows());
-    setStatus(extraCount, `${extra.text} 已取得`, extra.state);
+    const rows = visibleExtraRows();
+    const extra = tally(rows);
+    // Without IPv6 those rows can never fill, so a warning colour would alarm people for nothing.
+    const noIPv6 = extra.state === "partial" && !panelBusy("main") && rows.every(({ family, result }) => family === "IPv6" || result)
+      && ![...rows, ...mainRows].some(({ family, result }) => family === "IPv6" && result);
+    setStatus(extraCount, `${extra.text} 已取得${noIPv6 ? " · 无 IPv6" : ""}`, noIPv6 ? "" : extra.state);
   }
 }
 
@@ -802,7 +806,7 @@ function clearDns() {
   dnsRequest?.abort();
   dns = noDns;
   dnsList.replaceChildren();
-  dnsStatus.textContent = "出口已重新检测，DNS 需要再点一次";
+  setStatus(dnsStatus, "出口已重新检测，DNS 需要再点一次");
   runDns.textContent = "检测 DNS 出口";
 }
 
@@ -829,7 +833,7 @@ async function checkDns() {
   const { signal } = controller;
   dns = { state: "loading", servers: [], failure: "" };
   dnsList.replaceChildren();
-  dnsStatus.textContent = "正在检测…";
+  setStatus(dnsStatus, "正在检测…");
   runDns.textContent = "检测中…";
   measurementStarted();
   updateControls();
@@ -849,7 +853,7 @@ async function checkDns() {
   }
   if (signal.aborted) return; // A new round dropped this check, and another may already be running.
   dns = next;
-  dnsStatus.textContent = dns.failure || `测到 ${dns.servers.length} 台 DNS 服务器`;
+  if (dns.failure) setStatus(dnsStatus, dns.failure);
   runDns.textContent = "再测一次";
   groupResolvers(dns.servers).forEach(addResolvers);
   updateControls();
@@ -944,6 +948,15 @@ function resetCopy(button, field) {
   field.value = "";
 }
 
+// In-app browsers often lack the Clipboard API or refuse it, while the old command still works.
+function copySelection() {
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  }
+}
+
 async function copyText(button, text, field) {
   button.dataset.label ??= button.textContent;
   resetCopy(button, field);
@@ -954,13 +967,19 @@ async function copyText(button, text, field) {
     await navigator.clipboard.writeText(text);
   } catch {
     if (button.copyRequest !== request) return;
-    button.textContent = "请手动复制";
-    copyFeedback.textContent = "无法访问剪贴板，已选中文本，请手动复制。";
     field.value = text;
     field.hidden = false;
     field.focus();
     field.select();
-    return;
+    field.setSelectionRange(0, text.length); // select() alone does nothing for read-only fields on older iOS.
+    if (!copySelection()) {
+      button.textContent = "请手动复制";
+      copyFeedback.textContent = "无法访问剪贴板，已选中文本，请手动复制。";
+      return;
+    }
+    field.hidden = true;
+    field.value = "";
+    button.focus({ preventScroll: true });
   }
   if (button.copyRequest !== request) return;
   button.textContent = "已复制";
@@ -991,6 +1010,16 @@ function renderVerdict() {
     if (item.textContent !== text) item.textContent = text;
   });
   while (items.length > lines.length) items[items.length - 1].remove();
+  // The diagnosis is far above these two cards, so repeat their conclusion where the button was pressed.
+  for (const probe of extraRows.filter(({ group, round }) => group === "webrtc" && round === currentRound)) {
+    probe.compareNotes = lines.filter(({ webrtc, note }) => note && webrtc === probe.family).map(({ note }) => note);
+    showNotes(probe);
+  }
+  if (dns.state === "success") {
+    const found = lines.find((line) => line.dns);
+    const text = `测到 ${dns.servers.length} 台 DNS 服务器${found ? `。${found.text}` : ""}`;
+    if (dnsStatus.textContent !== text) setStatus(dnsStatus, text, found?.tone);
+  }
   renderGlance();
 }
 
@@ -1149,6 +1178,10 @@ function startApp() {
   mainRows = addressRows.filter((probe) => !extraGroups.includes(probe.group));
   extraRows = addressRows.filter((probe) => extraGroups.includes(probe.group));
 
+  // Two empty rows would look like a check that is still waiting; they appear once it is enabled.
+  const webrtcSlot = document.querySelector("#webrtc [data-slot]");
+  webrtcSlot.hidden = true;
+
   renderVerdict();
   glance.hidden = false;
   for (const button of [copyAll, copySafe]) {
@@ -1174,6 +1207,7 @@ function startApp() {
       heading.focus({ preventScroll: true });
     }
     enableWebrtc.hidden = true;
+    webrtcSlot.hidden = false;
     webrtcPending = true;
     startQueuedExtra();
   }, { once: true });

@@ -318,7 +318,8 @@ export function readIpwho({ success, message, country, country_code, region, cit
   if (success === false) throw new Error(message || "查询失败");
   return {
     code: country_code,
-    place: [country, region, city],
+    // Some cities come with their county in brackets, e.g. "凱恩鎮區 (愛荷華州波特瓦特米縣)".
+    place: [country, region, typeof city === "string" ? city.replace(/\s*[(（].*$/, "") : city],
     network: [connection.org || connection.isp, connection.asn ? `AS${connection.asn}` : ""],
   };
 }
@@ -364,10 +365,14 @@ function placeLine(domestic, overseas, same, hidePlaces) {
   if (same) {
     if (domestic !== overseas || hidePlaces) return "";
     return overseas === "CN" ? "海外服务看到的也是中国大陆地址，这次海外访问没有经过境外代理"
-      : `国内服务看到的也是${name(domestic)}的地址`;
+      : `国内服务看到的也是${name(domestic)}的地址。如果你人在中国大陆，说明国内网站也走了代理（全局代理）`;
   }
-  if (domestic === overseas) return `按归属地库，两个出口都在${name(domestic) || "同一国家或地区"}，可能是运营商的多个出口，也可能是同地区的代理`;
-  return hidePlaces ? "按归属地库，两个出口在不同的国家或地区" : `按归属地库，国内出口在${name(domestic)}，海外出口在${name(overseas)}`;
+  if (domestic === overseas) {
+    return overseas === "CN" && !hidePlaces ? "按归属地库，两个出口都在中国大陆，海外访问没有经过境外代理，出口不同可能是运营商有多个出口"
+      : `按归属地库，两个出口都在${name(domestic) || "同一国家或地区"}，可能是运营商的多个出口，也可能是同地区的代理`;
+  }
+  if (hidePlaces) return "按归属地库，两个出口在不同的国家或地区";
+  return `按归属地库，国内出口在${name(domestic)}，海外出口在${name(overseas)}` + (domestic === "CN" ? "：国内流量留在境内，海外流量走了境外线路，分流已生效" : "");
 }
 
 // Where the resolvers are compared with where overseas sites see the visitor. A resolver back in the
@@ -389,6 +394,28 @@ export function dnsLine(servers, { domestic, overseas }, { hidePlaces = false } 
   }
   return { tone: "info", text: hidePlaces ? "DNS 服务器和海外出口在不同的国家或地区，公共 DNS 常用就近的节点，不代表有问题"
     : `DNS 服务器在${names}，海外出口在${abroad}。公共 DNS 常用就近的节点，不代表有问题` };
+}
+
+// What a WebRTC address means next to the page's own exits. Proxies often carry TCP only, and any site
+// can ask for this address. `domestic` and `overseas` are rows; `known` returns a row's public address.
+function webrtcNote(address, { domestic, overseas }, known, family) {
+  const [home, away] = [known(domestic), known(overseas)];
+  const matches = [["国内", home], ["海外", away]].filter(([, exit]) => exit && sameExit(exit, address)).map(([label]) => label);
+  // Two exits in one country may just be one carrier's address pool, which leaks nothing.
+  const onePlace = domestic?.country && domestic.country === overseas?.country;
+  if (matches.length === 1 && matches[0] === "国内" && away) {
+    return { tone: onePlace ? "info" : "warn", note: "与国内检测出口一致" + (onePlace ? "" : "，与海外出口不同：海外网站可以通过 WebRTC 看到这个地址") };
+  }
+  if (matches.length) return { tone: "info", note: `与${matches.join("、")}检测出口一致` };
+  if (home && away) {
+    // One exit abroad for everything looks like a global proxy, which this address did not go through.
+    const outside = sameExit(home, away) && onePlace && overseas.country !== "CN";
+    return { tone: outside ? "warn" : "info", note: "与国内、海外检测出口均不同。如果这是你的本地宽带地址，说明 WebRTC 没有经过代理，网站可以看到它" };
+  }
+  if (domestic?.state === "error" && overseas?.state === "error") {
+    return { tone: "warn", note: `网页请求却没有测到 ${family} 出口：代理可能没有接管 ${family}，网站可以通过 WebRTC 看到这个地址` };
+  }
+  return { tone: "info", note: "缺少可比的公网出口" };
 }
 
 // Compare observed exits of each family, plus WebRTC against the HTTP exits.
@@ -456,7 +483,7 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip, { hidePlaces = f
   }
 
   for (const [family, familyRows] of [["IPv4", rows], ["IPv6", ipv6]]) {
-    const { webrtc, domestic, overseas } = familyRows;
+    const { webrtc } = familyRows;
     if (webrtc?.state === "error") {
       lines.push({ tone: "info", text: `WebRTC ${family} 未验证：未取得 STUN 回显` });
     } else if (webrtc?.state === "success") {
@@ -465,13 +492,8 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip, { hidePlaces = f
         lines.push({ tone: "warn", text: `WebRTC ${family} STUN 回显 ${display(ip)}，特殊用途地址不参与公网比较` });
         continue;
       }
-      const matches = [["国内", domestic], ["海外", overseas]]
-        .filter(([, row]) => comparable(row) && sameExit(comparable(row), webrtc.result))
-        .map(([label]) => label);
-      const domesticOnly = matches.length === 1 && matches[0] === "国内" && comparable(overseas);
-      const comparison = matches.length ? `，与${matches.join("、")}检测出口一致`
-        : comparable(domestic) && comparable(overseas) ? "，与国内、海外检测出口均不同" : "，缺少可比的公网出口";
-      lines.push({ tone: domesticOnly ? "warn" : "info", text: `WebRTC ${family} STUN 回显 ${display(ip)}${comparison}` });
+      const { tone, note } = webrtcNote(webrtc.result, familyRows, comparable, family);
+      lines.push({ tone, text: `WebRTC ${family} STUN 回显 ${display(ip)}，${note}`, webrtc: family, note });
     }
   }
   return lines;

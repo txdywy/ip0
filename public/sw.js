@@ -156,7 +156,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (request.mode === "navigate") {
-    if (url.href === HOME) {
+    // The page's own links (the overview on phones) leave a #fragment in the address, which a reload sends along.
+    if (url.origin + url.pathname + url.search === HOME) {
       event.respondWith(home(request));
       event.waitUntil(queueRefresh());
     }
