@@ -62,14 +62,14 @@ async function refreshShell() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), refreshTimeoutMs);
   try {
+    const cache = await caches.open(CACHE);
+    const kept = async () => (await cache.match(HOME))?.text() ?? "";
+    const previousHTML = await kept();
     const page = await fetch(HOME, { cache: "no-cache", signal: controller.signal });
     if (!page.ok || page.redirected || page.type !== "basic") return;
     const html = await page.clone().text();
     if (!completeShell(html)) return;
     const assets = assetsOf(html);
-    const cache = await caches.open(CACHE);
-    const previous = await cache.match(HOME);
-    const previousHTML = previous ? await previous.text() : "";
     const previousAssets = completeShell(previousHTML) ? assetsOf(previousHTML) : [];
     const pending = await Promise.all(assets.map(async (url) => {
       if (await verified(await cache.match(url), url)) return null;
@@ -77,6 +77,9 @@ async function refreshShell() {
       if (!file) throw new Error("Incorrect shell asset: " + url);
       return [url, file];
     }));
+    // The page's forced refresh (refresh.js) stored a copy while this one was downloading. That one
+    // was asked for later, so this download must not replace it or remove its files.
+    if (await kept() !== previousHTML) return;
     // Publish the page last, only after its complete, validated asset set is stored. If
     // any download or write fails, leave the previous page and its assets untouched.
     for (const entry of pending) if (entry) await cache.put(...entry);
