@@ -160,7 +160,7 @@ h3 { font-size: 1rem; }
 .copy:disabled { color: var(--muted); }
 .card.wide { grid-column: 1 / -1; }
 #dns .geo, #dns .details { margin-top: 0; }
-#dns .secondary { margin-top: .8rem; }
+:is(#dns, #webrtc) .secondary { margin-top: .8rem; }
 #dns-status:empty { display: none; }
 #dns-status[data-state="warn"] { color: var(--bad-ink); }
 .resolvers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: .9rem; margin: .9rem 0 0; padding: 0; list-style: none; }
