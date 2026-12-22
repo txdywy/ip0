@@ -208,3 +208,30 @@ test("on-demand modules are verified, kept for later visits and read back from t
   assert.equal(await (await w.request(path + "?retry=1").response).text(), speed);
   assert.ok(!w.entries.has(path + "?retry=1"));
 });
+
+test("a slow background refresh does not undo a forced refresh that finished meanwhile", async () => {
+  const [a, b, c] = ["A", "B", "C"].map(script);
+  const asked = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let current = a;
+  const w = worker(async (url) => {
+    if (url === home) return basic(html(current));
+    if (url === absolute(b)) {
+      asked.resolve();
+      await release.promise;
+      return basic("B");
+    }
+    return basic(url === absolute(a) ? "A" : "C");
+  });
+  await w.activate();
+  current = b;
+  const visit = w.request(home, "navigate");
+  await asked.promise;
+  // What refresh.js does after downloading release C.
+  w.entries.set(absolute(c), { text: "C", status: 200 });
+  w.entries.set(home, { text: html(c), status: 200 });
+  release.resolve();
+  await visit.lifetime;
+  assert.equal(w.entries.get(home).text, html(c));
+  assert.ok(w.entries.has(absolute(c)));
+});
