@@ -68,6 +68,7 @@ test("country names map to flags", () => {
 test("geo readers normalise both databases", () => {
   const who = readIpwho({ success: true, country: "美国", country_code: "US", region: "新泽西州", city: "皮斯卡特维", connection: { asn: 20473, org: "Vultr" } });
   assert.deepEqual(who, { code: "US", place: ["美国", "新泽西州", "皮斯卡特维"], network: ["Vultr", "AS20473"] });
+  assert.equal(readIpwho({ success: true, country: "美国", city: "凱恩鎮區 (愛荷華州波特瓦特米縣)" }).place[2], "凱恩鎮區");
   assert.throws(() => readIpwho({ success: false, message: "limit" }), /limit/);
   const api = readIpapi({ country: "China", region: "Shanghai", city: "Shanghai", company: { name: "China Telecom" }, asn: "AS4812 China Telecom (Group)" });
   assert.deepEqual(api, { code: "CN", place: ["China", "Shanghai", "Shanghai"], network: ["China Telecom", "AS4812"] });
@@ -140,7 +141,7 @@ test("diagnose compares observed exits and reports WebRTC by address family", ()
   assert.match(unverified[0].text, /同一个出口/);
   assert.deepEqual(unverified.slice(1), [
     { tone: "info", text: "WebRTC IPv4 未验证：未取得 STUN 回显" },
-    { tone: "info", text: "WebRTC IPv6 STUN 回显 2606:4700::1，缺少可比的公网出口" },
+    { tone: "info", text: "WebRTC IPv6 STUN 回显 2606:4700::1，缺少可比的公网出口", webrtc: "IPv6", note: "缺少可比的公网出口" },
   ]);
 
   const direct = diagnose({ domestic, overseas: domestic, webrtc: domestic });
@@ -148,6 +149,33 @@ test("diagnose compares observed exits and reports WebRTC by address family", ()
   assert.match(diagnose({ domestic, overseas: error, google: row("8.8.8.0/24") })[1].text,
     /^国内出口未落在 Google DNS 回显网段内$/);
   assert.match(diagnose({ domestic: { state: "loading" } })[0].text, /正在检测/);
+});
+
+test("a WebRTC address is judged by what the page's own exits say", () => {
+  const row = (ip, country) => ({ state: "success", result: getAddress(ip), country });
+  const error = { state: "error" };
+  const [home, home2, away, away2] = ["114.114.114.114", "114.114.115.115", "8.8.8.8", "8.8.4.4"];
+  const judge = (domestic, overseas, webrtc, family = "IPv4") => {
+    const rows = { domestic, overseas, webrtc: row(webrtc) };
+    return (family === "IPv4" ? diagnose(rows) : diagnose({}, rows)).at(-1);
+  };
+  const split = judge(row(home, "CN"), row(away, "US"), home);
+  assert.equal(split.tone, "warn");
+  assert.match(split.text, /与国内检测出口一致，与海外出口不同：海外网站可以/);
+  // One carrier with several exits: nothing is hidden, so nothing leaks.
+  assert.equal(judge(row(home, "CN"), row(home2, "CN"), home).tone, "info");
+  assert.equal(judge(row(home, "CN"), row(home, "CN"), home2).tone, "info");
+  // Everything leaves through one exit abroad, but WebRTC does not.
+  const global = judge(row(away, "US"), row(away, "US"), home);
+  assert.equal(global.tone, "warn");
+  assert.match(global.note, /均不同。如果这是你的本地宽带地址/);
+  assert.equal(judge(row(away, "US"), row(away, "US"), away).tone, "info");
+  assert.equal(judge(row(away, "US"), row(away2, "JP"), home).tone, "info");
+  // The proxy hides IPv6 from web requests while WebRTC still shows it.
+  const v6 = judge(error, error, "2408:8207::1", "IPv6");
+  assert.equal(v6.tone, "warn");
+  assert.match(v6.text, /网页请求却没有测到 IPv6 出口/);
+  assert.equal(judge(error, { state: "loading" }, "2408:8207::1", "IPv6").tone, "info");
 });
 
 test("networkDuration reads this request's Resource Timing entry", () => {
@@ -178,12 +206,15 @@ test("diagnose says where the exits are, and keeps places out of a redacted repo
   const row = (ip, country) => ({ state: "success", result: getAddress(ip), country });
   const place = (domestic, overseas, options) => diagnose({ domestic, overseas }, {}, undefined, options)[1]?.text;
   const cn = row("114.114.114.114", "CN"), us = row("8.8.8.8", "US");
-  assert.equal(place(cn, us), "按归属地库，国内出口在中国，海外出口在美国");
+  assert.equal(place(cn, us), "按归属地库，国内出口在中国，海外出口在美国：国内流量留在境内，海外流量走了境外线路，分流已生效");
+  assert.equal(place(row("8.8.4.4", "JP"), us), "按归属地库，国内出口在日本，海外出口在美国");
   assert.equal(place(cn, us, { hidePlaces: true }), "按归属地库，两个出口在不同的国家或地区");
   assert.match(place(cn, cn), /没有经过境外代理/);
-  assert.equal(place(us, us), "国内服务看到的也是美国的地址");
+  assert.equal(place(us, us), "国内服务看到的也是美国的地址。如果你人在中国大陆，说明国内网站也走了代理（全局代理）");
   assert.equal(place(us, us, { hidePlaces: true }), undefined);
-  assert.match(place(cn, row("114.114.115.115", "CN")), /都在中国，可能是运营商的多个出口/);
+  assert.match(place(cn, row("114.114.115.115", "CN")), /都在中国大陆，海外访问没有经过境外代理/);
+  assert.match(place(row("8.8.4.4", "US"), us), /都在美国，可能是运营商的多个出口/);
+  assert.match(place(cn, row("114.114.115.115", "CN"), { hidePlaces: true }), /都在同一国家或地区，可能/);
   assert.equal(place(cn, row("8.8.8.8")), undefined, "one unknown place gives no conclusion");
   assert.equal(place(row("8.8.8.8", "CN"), us), undefined, "databases that disagree about one address give no conclusion");
 });

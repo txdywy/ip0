@@ -460,6 +460,7 @@ test("reports the observed IPv6 STUN result and offers manual copying", async ({
     ? json({ ip: "2606:4700::2" }) : undefined, "2606:4700::2");
   await context.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("denied"); } } });
+    document.execCommand = () => false;
   });
   await open(page);
   await mainDone(page);
@@ -467,8 +468,11 @@ test("reports the observed IPv6 STUN result and offers manual copying", async ({
   expect(await page.evaluate(() => window.fixtureStunRequests)).toEqual([]);
   await page.locator("#extra-panel summary").click();
   expect(await page.evaluate(() => window.fixtureStunRequests)).toEqual([]);
+  await expect(page.locator("#webrtc .address").first()).toBeHidden();
   await page.locator("#enable-webrtc").click();
+  await expect(page.locator("#webrtc .address").first()).toBeVisible();
   await expect(page.locator("#extra-count")).toHaveText("4 / 6 已取得");
+  await expect(page.locator("#webrtc [data-details]").last()).toHaveText("与海外检测出口一致");
   expect(await page.evaluate(() => window.fixtureStunRequests.length)).toBeGreaterThan(0);
   await expect(page.locator("#webrtc [data-source] a")).toHaveCount(0);
   await expect(page.locator("#webrtc [data-source]").first()).toContainText("stun.");
@@ -534,10 +538,43 @@ test("keeps the summary pending until concurrent main card retries finish", asyn
   await expect(summary).toContainText("重新检测完成 · IPv4 已取得 3 / 3");
 });
 
+test("copies with the old command when the Clipboard API is missing or refused", async ({ context, page }) => {
+  await context.grantPermissions(["clipboard-read"], { origin });
+  await useFixtures(context);
+  await context.addInitScript(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("denied"); };
+  });
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("#boot")).toHaveCount(0);
+  const button = page.getByRole("button", { name: "复制国内 IPv4" });
+  await button.click();
+  await expect(button).toHaveText("已复制");
+  await expect(button).toBeFocused();
+  await expect(page.locator("#domestic .copy-address")).toBeHidden();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("45.76.10.20");
+  await page.locator("#copy-all").click();
+  await expect(page.locator("#copy-all")).toHaveText("已复制");
+  await expect(page.locator("#copy-report")).toBeHidden();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/【IPv4】[\s\S]*【诊断】/);
+});
+
+test("a network without IPv6 does not turn the extra panel into a warning", async ({ context, page }) => {
+  await useFixtures(context, ({ hostname }) => {
+    if (/^(?:ipv6\.|api6\.|api-ipv6\.|dns64\.|\[)/.test(hostname) || hostname === "myip.ipip.net") return unavailable;
+    if (hostname === "checkip.global.api.aws") return txt("45.76.10.20");
+  });
+  await open(page);
+  await mainDone(page);
+  await expect(page.locator("#extra-count")).toHaveText("2 / 4 已取得 · 无 IPv6");
+  await expect(page.locator("#extra-count")).toHaveAttribute("data-state", "");
+});
+
 test("selects an individual address for manual copying and clears it on retry", async ({ context, page }) => {
   await useFixtures(context);
   await context.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.execCommand = () => false;
   });
   await open(page);
   await mainDone(page);
@@ -561,6 +598,7 @@ test("reports the current check status and the reasons for unavailable results",
   });
   await context.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.execCommand = () => false;
   });
   await open(page);
   await mainDone(page);
@@ -717,6 +755,13 @@ test.describe("repeat visits", () => {
         && assets.every(href => keys.some(key => key.href === href));
     })).toBe(true);
     await context.setOffline(true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("h1")).toBeVisible();
+    await expect(page.locator("#boot")).toHaveCount(0);
+    // Tapping the overview leaves #overseas in the address; reloading that must work the same way.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.locator('#glance a[href="#overseas"]').click();
+    await expect(page).toHaveURL(origin + "/#overseas");
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.locator("#boot")).toHaveCount(0);
@@ -1506,6 +1551,7 @@ test("reports the first IPv6 candidate, avoids extra lookups and wraps long addr
       }
     };
     Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.execCommand = () => false;
   }, long);
   await open(page);
   await mainDone(page);
@@ -1703,7 +1749,9 @@ test("the DNS exit check runs only when asked and warns about a resolver back ho
   expect(names).toEqual([]);
   const button = page.locator("#run-dns");
   await button.click();
-  await expect(page.locator("#dns-status")).toHaveText("测到 5 台 DNS 服务器");
+  // The conclusion stands next to the button, not only in the diagnosis far above it.
+  await expect(page.locator("#dns-status")).toHaveText(/^测到 5 台 DNS 服务器。部分 DNS 服务器在中国，海外出口在美国：/);
+  await expect(page.locator("#dns-status")).toHaveAttribute("data-state", "warn");
   await expect(page.locator("#dns-list li")).toHaveCount(2);
   await expect(page.locator("#dns-list li").first()).toContainText("中国 · Example Telecom · AS4134");
   await expect(page.locator("#dns-list li").first()).toContainText("9.9.9.9、9.9.9.10、9.9.9.11 等 4 台");
