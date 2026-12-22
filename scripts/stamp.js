@@ -29,7 +29,8 @@ export function stamp({ write = false } = {}) {
     ["probe-runner.js", []],
     ["report.js", ["lib.js", "endpoints.js"]],
     ["speed.js", ["lib.js"]],
-    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js", "speed.js", "report.js"]],
+    ["refresh.js", []],
+    ["app.js", ["lib.js", "endpoints.js", "probe-runner.js", "speed.js", "report.js", "refresh.js"]],
     ["style.css", []],
     ["analytics.js", []],
   ];

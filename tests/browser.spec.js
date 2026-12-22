@@ -721,6 +721,76 @@ test.describe("repeat visits", () => {
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.locator("#boot")).toHaveCount(0);
   });
+
+  test("one tap on 强制刷新 opens the newest release, and a failed one keeps the page", async ({ context, page }) => {
+    await useFixtures(context);
+    let version = "第一版";
+    const original = await readFile(new URL("index.html", publicDir), "utf8");
+    await context.route(origin + "/", (route) => version
+      ? route.fulfill({ contentType: types.html, body: original.replace("出口 IP 检测</h1>", version + "</h1>") })
+      : route.abort());
+    const cachedPage = () => page.evaluate(async () => (await (await caches.open("ip0-shell")).match("/"))?.text() ?? "");
+    await open(page);
+    await mainDone(page);
+    await expect.poll(cachedPage).toContain("第一版</h1>");
+    await page.evaluate(() => sessionStorage.setItem("ip0:retry:ipwho.is", "1"));
+
+    // An ordinary reload still opens the kept copy.
+    version = "第二版";
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("h1")).toHaveText("第一版");
+    await mainDone(page);
+    await expect.poll(cachedPage).toContain("第二版</h1>");
+
+    version = "第三版";
+    const button = page.locator("#site-refresh");
+    await expect(button).toHaveAccessibleName("强制刷新");
+    await button.click();
+    await expect(page.locator("h1")).toHaveText("第三版");
+    await expect(page.locator("#site-refresh-status")).toHaveText("已强制刷新，现在是最新版。");
+    expect(await page.evaluate(() => sessionStorage.getItem("ip0:retry:ipwho.is"))).toBe("1");
+    await mainDone(page);
+
+    version = null;
+    await page.evaluate(() => { window.sameDocument = true; });
+    await button.click();
+    await expect(page.locator("#site-refresh-status")).toHaveText("没能下载到最新版，页面保持原样。请稍后再试。");
+    await expect(button).not.toHaveAttribute("aria-disabled");
+    await expect(button).toBeFocused();
+    expect(await page.evaluate(() => window.sameDocument)).toBe(true);
+    await expect(page.locator("#overseas [data-ip]")).toHaveText("8.8.4.4");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("h1")).toHaveText("第三版");
+  });
+});
+
+test("强制刷新 works without a Service Worker, ignores repeated taps and fits a phone", async ({ context, page }) => {
+  const release = Promise.withResolvers();
+  await useFixtures(context);
+  let pages = 0;
+  await context.route(origin + "/", async (route) => {
+    pages += 1;
+    if (pages === 2) await release.promise;
+    await route.fallback();
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page);
+  await mainDone(page);
+  const button = page.locator("#site-refresh");
+  await button.click();
+  await expect(button).toHaveText("刷新中…");
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  await button.click({ force: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  release.resolve();
+  await expect(page.locator("#site-refresh-status")).toHaveText("已强制刷新，现在是最新版。");
+  await mainDone(page);
+  expect(pages).toBe(3);
+  // Offline it says so at once and leaves the page alone.
+  await context.setOffline(true);
+  await button.click();
+  await expect(page.locator("#site-refresh-status")).toHaveText("设备当前离线，页面保持原样。联网后可以再试。");
+  expect(pages).toBe(3);
 });
 
 test("discovery routes return real documents and the probe opts out of HTML injection", async ({ context, page }) => {
