@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { checkStun, formatReport, makeStunRequest, readStunReply, runHealthChecks, runnerHasIPv6 } from "../scripts/check-endpoints.js";
+import { plan } from "../scripts/report-health.js";
+import { checkStun, failureKey, formatReport, makeStunRequest, readStunReply, runHealthChecks, runnerHasIPv6 } from "../scripts/check-endpoints.js";
 
+const checkHealth = (options) => runHealthChecks({ retryMs: 0, ...options });
 const ipReader = ({ ip }) => ({ ip });
 const readText = (ip) => ({ ip });
 const probe = (url, stack, request, read = ipReader) => ({ url, stack, request, read });
 
 test("endpoint health rejects the wrong CORS origin and address family", async () => {
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: false,
     geo: [],
     probeGroups: {
@@ -47,7 +49,7 @@ test("IPv6 capability excludes loopback and link-local; absent routes are visibl
     geo: [],
     probeGroups: { domestic: { IPv6: [probe("https://ipv6.example.test/ip", "IPv6", "jsonp")] } },
   };
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ...options,
     ipv6: false,
     request: async () => assert.fail("must not request IPv6 on an IPv4-only runner"),
@@ -55,14 +57,14 @@ test("IPv6 capability excludes loopback and link-local; absent routes are visibl
   assert.equal(results[0].state, "unverified");
   assert.deepEqual(formatReport(results).failed, 0);
   assert.match(formatReport(results).text, /未验证 1 项/);
-  const noRoute = await runHealthChecks({
+  const noRoute = await checkHealth({
     ...options,
     ipv6: true,
     request: async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error(), { code: "ENETUNREACH" }) }); },
   });
   assert.equal(noRoute[0].state, "unverified");
   const timeout = new DOMException("timed out", "TimeoutError");
-  const anyIpv6 = await runHealthChecks({
+  const anyIpv6 = await checkHealth({
     ...options,
     ipv6: true,
     probeGroups: { domestic: { IPv6: [
@@ -80,7 +82,7 @@ test("IPv6 capability excludes loopback and link-local; absent routes are visibl
 });
 
 test("IPv6 checks and validates JSONP without executing its response", async () => {
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: true,
     geo: [],
     probeGroups: {
@@ -112,7 +114,7 @@ test("STUN assesses each address family independently and distinguishes unavaila
     ];
   }
   const hits = [];
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: true,
     geo: [],
     probeGroups,
@@ -157,7 +159,7 @@ test("the UDP client can complete a Binding transaction against a local fixture"
 });
 
 test("a China-only endpoint failing abroad is unverified, not a failure", async () => {
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: false,
     geo: [],
     probeGroups: {
@@ -171,7 +173,7 @@ test("a China-only endpoint failing abroad is unverified, not a failure", async 
 });
 
 test("a regional endpoint returning a successful but malformed echo is a contract failure", async () => {
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: false,
     geo: [],
     probeGroups: { domestic: { IPv4: ["bad-json", "bad-ip", "wrong-family"].map(name =>
@@ -188,7 +190,7 @@ test("a regional endpoint returning a successful but malformed echo is a contrac
 
 test("a China-only endpoint without CORS fails only when its body is a real echo", async () => {
   const ipip = (name) => ({ ...probe(`https://myip.ipip.net/${name}`, "dual"), region: "cn" });
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: false,
     geo: [],
     probeGroups: { domestic: { IPv4: [ipip("notice"), ipip("echo")] } },
@@ -201,11 +203,52 @@ test("a China-only endpoint without CORS fails only when its body is a real echo
 });
 
 test("a single IP provider cannot pass health with a prefix or a special address", async () => {
-  const results = await runHealthChecks({
+  const results = await checkHealth({
     ipv6: false, geo: [],
     probeGroups: { overseas: { IPv4: ["cidr", "special"].map(key => probe("https://example.test/" + key, "IPv4")) } },
     request: async url => Response.json({ ip: url.endsWith("cidr") ? "45.76.10.0/24" : "198.18.0.7" },
       { headers: { "access-control-allow-origin": "*" } }),
   });
   assert.deepEqual(results.map(row => row.state), ["fail", "fail"]);
+});
+
+test("a failed request is asked once more, a broken contract is not", async () => {
+  const hits = new Map();
+  const results = await checkHealth({
+    ipv6: false,
+    geo: [],
+    probeGroups: { overseas: { IPv4: ["flaky", "down", "no-cors"].map((name) => probe(`https://example.test/${name}`, "IPv4")) } },
+    request: async (url) => {
+      const name = url.split("/").at(-1);
+      hits.set(name, (hits.get(name) ?? 0) + 1);
+      if (name === "down" || (name === "flaky" && hits.get(name) === 1)) {
+        return new Response("", { status: 429, headers: { "access-control-allow-origin": "*" } });
+      }
+      return Response.json({ ip: "45.76.10.20" }, { headers: name === "flaky" ? { "access-control-allow-origin": "*" } : {} });
+    },
+  });
+  assert.deepEqual(results.map(({ state }) => state), ["ok", "fail", "fail"]);
+  assert.deepEqual([...hits.values()], [2, 2, 1]);
+  assert.match(results[0].note, /首次失败：HTTP 429/);
+  assert.equal(failureKey(results), "https://example.test/down https://example.test/no-cors");
+  assert.match(formatReport(results).text, /<!-- failures: https:\/\/example\.test\/down https:\/\/example\.test\/no-cors -->$/);
+});
+
+test("the daily check raises an alarm only when the set of failures changes", () => {
+  const report = (key) => `| table |\n\n<!-- failures: ${key} -->`;
+  const bot = { login: "github-actions" };
+  const issue = (...keys) => ({ number: 40, body: "no marker yet", comments: keys.map((key) => ({ author: bot, body: report(key) })) });
+  const act = (key, open) => plan({ report: report(key), crashed: false, issue: open });
+  assert.deepEqual(act("a", null), { action: "create", red: true });
+  assert.deepEqual(act("a", issue()), { action: "comment", red: true });
+  assert.equal(act("a", issue("b", "a")).action, "none");
+  assert.equal(act("a", issue("b", "a")).red, false);
+  assert.deepEqual(act("a b", issue("a")), { action: "comment", red: true });
+  assert.deepEqual(act("none", issue("a")), { action: "close", red: false });
+  assert.deepEqual(act("none", null), { action: "none", red: false });
+  // A stranger's comment cannot silence a new failure, and a crashed check is never a healthy one.
+  const forged = { ...issue("a"), comments: [...issue("a").comments, { author: { login: "someone" }, body: report("b") }] };
+  assert.equal(act("b", forged).action, "comment");
+  assert.equal(plan({ report: "", crashed: false, issue: null }).red, true);
+  assert.equal(plan({ report: report("none"), crashed: true, issue: null }).red, true);
 });

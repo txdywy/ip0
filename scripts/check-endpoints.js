@@ -165,6 +165,7 @@ export async function runHealthChecks({
   ipv6 = runnerHasIPv6(),
   probeGroups = probes,
   geo = geoProviders,
+  retryMs = 15000,
 } = {}) {
   const rows = [];
   const seen = new Set();
@@ -182,7 +183,7 @@ export async function runHealthChecks({
   }
   for (const provider of geo) rows.push({ name: `归属地 ${provider.host}`, url: provider.url("8.8.8.8"), provider, geo: true });
 
-  const results = await Promise.all(rows.map(async ({ provider, ...row }) => {
+  async function check({ provider, ...row }) {
     const isStun = provider.request === "stun";
     const family = provider.stack;
     const details = { ...row, isStun, family };
@@ -226,8 +227,17 @@ export async function runHealthChecks({
       if (provider.region === "cn" && !(error instanceof EndpointContractError)) {
         return { ...details, state: "unverified", note: `境外运行器未能验证中国大陆端点（可能受区域限制：${reason}）` };
       }
-      return { ...details, state: "fail", note: reason };
+      return { ...details, state: "fail", note: reason, transient: !(error instanceof EndpointContractError) };
     }
+  }
+  // One dropped connection or HTTP 429 is not an outage. Ask again once before reporting it; a reply
+  // that breaks the page's expectations (no CORS header, wrong format) is reported straight away.
+  const results = await Promise.all(rows.map(async (row) => {
+    const first = await check(row);
+    if (!first.transient) return first;
+    await new Promise((resolve) => setTimeout(resolve, retryMs));
+    const second = await check(row);
+    return second.state === "ok" ? { ...second, note: `${second.note}（首次失败：${first.note}）` } : second;
   }));
 
   const workingPaths = new Set(results.filter(({ state }) => state === "ok").map(({ isStun, family }) => `${isStun} ${family}`));
@@ -243,6 +253,8 @@ export async function runHealthChecks({
 const icon = { ok: "✅", fail: "❌", unverified: "⚪" };
 const cell = (value) => String(value).replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
 
+export const failureKey = (results) => results.filter((row) => row.state === "fail").map((row) => row.url).sort().join(" ") || "none";
+
 export function formatReport(results) {
   const lines = ["| 状态 | 用途 | 端点 | 耗时 | 说明 |", "| --- | --- | --- | ---: | --- |"];
   for (const row of results) lines.push(`| ${icon[row.state]} | ${cell(row.name)} | \`${cell(row.url)}\` | ${row.elapsedMs === undefined ? "—" : row.elapsedMs + " ms"} | ${cell(row.note)} |`);
@@ -250,6 +262,8 @@ export function formatReport(results) {
   const unverified = results.filter((row) => row.state === "unverified").length;
   const passed = results.length - failed - unverified;
   lines.push("", `已通过 ${passed} 项，异常 ${failed} 项，未验证 ${unverified} 项。`);
+  // The workflow compares this line with the one in the open issue, so only a change raises an alarm.
+  lines.push("", `<!-- failures: ${failureKey(results)} -->`);
   return { text: lines.join("\n"), failed };
 }
 
