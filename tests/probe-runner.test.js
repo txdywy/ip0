@@ -147,3 +147,53 @@ test("a STUN row that joins after the others left starts a new gather", async ()
   assert.equal(signals.length, 2);
   assert.deepEqual(late.data, ["2001:db8::1"]);
 });
+
+// Every request hangs until it is aborted, or for its own 10 s limit, like a blocked endpoint.
+const blocked = (_, signal) => new Promise((_, reject) => {
+  const timer = setTimeout(() => reject(new Error("请求超时")), 10000);
+  signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+});
+
+test("a row whose endpoints are all blocked gives up after 10 seconds, not 15", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const third = { ...v4, url: "https://third.test/" }, second = { ...v4, url: "https://second.test/" };
+  let outcome;
+  createProbeRunner(blocked, 2500)(row("IPv4", v4, second, third), report).then((value) => { outcome = value; });
+  mock.timers.tick(2500);
+  mock.timers.tick(2500);
+  mock.timers.tick(4999);
+  await nextTurn();
+  assert.equal(outcome, undefined);
+  mock.timers.tick(1);
+  await nextTurn();
+  assert.equal(outcome.result, undefined);
+  assert.deepEqual([...outcome.failures.values()].map(({ message }) => message), ["请求超时", "请求超时", "请求超时"]);
+});
+
+test("a last resort still gets its own time after the hedged endpoints ran out", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const second = { ...v4, url: "https://second.test/" }, last = { ...v4, url: "https://last.test/", lastResort: true };
+  const answer = Promise.withResolvers();
+  const seen = [];
+  const run = createProbeRunner((provider, signal) => (provider === last ? answer.promise : blocked(provider, signal)), 2500);
+  const result = run(row("IPv4", v4, second, last), (_, provider) => seen.push(provider));
+  mock.timers.tick(2500);
+  mock.timers.tick(7500);
+  assert.deepEqual(seen, [v4, second, last]);
+  mock.timers.tick(9000);
+  answer.resolve({ family: "IPv4" });
+  assert.equal((await result).provider, last);
+});
+
+test("an early request that is already old does not use up its fallbacks' time", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const second = { ...v4, url: "https://second.test/" };
+  const answer = Promise.withResolvers();
+  const run = createProbeRunner((provider, signal) => (provider === second ? answer.promise : blocked(provider, signal)),
+    2500, (provider) => (provider === v4 ? 14000 : 0));
+  const result = run(row("IPv4", v4, second), report);
+  mock.timers.tick(0);
+  mock.timers.tick(7000);
+  answer.resolve({ family: "IPv4" });
+  assert.equal((await result).provider, second);
+});

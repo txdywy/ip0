@@ -158,6 +158,24 @@ export function countryCode(name) {
   return countryNames.get(name.trim()) ?? "";
 }
 
+// Domestic databases file Hong Kong, Macau and Taiwan under 中国 ("中国 香港 …" or ["中国", "香港", …]).
+// Exits there are common for proxies and are not mainland addresses, so read the second part too.
+export function countryOfDetails(details) {
+  const [country, region = ""] = cleanParts(details).join(" ").split(/\s+/);
+  const code = countryCode(country);
+  return (code === "CN" && ["香港", "澳门", "台湾"].find((name) => region.startsWith(name)) && countryCode(region.slice(0, 2))) || code;
+}
+
+export function countryLabel(code) {
+  // Firefox before 86 has no Intl.DisplayNames; the first alias of a code is its Chinese name.
+  if (code === "HK" || code === "MO") return code === "HK" ? "中国香港" : "中国澳门";
+  try {
+    return new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(code);
+  } catch {
+    return Object.keys(countryAliases).find((name) => countryAliases[name] === code) ?? code;
+  }
+}
+
 export function flagEmoji(code) {
   if (typeof code !== "string" || !/^[a-z]{2}$/i.test(code)) return "";
   return String.fromCodePoint(...[...code.toUpperCase()].map((letter) => 0x1f1a5 + letter.charCodeAt(0)));
@@ -310,8 +328,25 @@ export function readStun(family) {
   };
 }
 
-// Compare observed IPv4 exits, plus WebRTC against the HTTP exits of each family.
-export function diagnose(rows, ipv6 = {}, display = (ip) => ip) {
+// One interface keeps its /64 while the browser rotates temporary addresses.
+export const sameExit = (a, b) => a.ip === b.ip
+  || (a.family === "IPv6" && b.family === "IPv6" && a.prefix === undefined && b.prefix === undefined && toBigInt(a.ip, "IPv6") >> 64n === toBigInt(b.ip, "IPv6") >> 64n);
+
+// What the IP databases say about where both exits are. `hidePlaces` keeps names out of redacted reports.
+function placeLine(domestic, overseas, same, hidePlaces) {
+  if (!domestic || !overseas) return "";
+  const name = (code) => (hidePlaces ? "" : countryLabel(code));
+  if (same) {
+    if (domestic !== overseas || hidePlaces) return "";
+    return overseas === "CN" ? "海外服务看到的也是中国大陆地址，这次海外访问没有经过境外代理"
+      : `国内服务看到的也是${name(domestic)}的地址`;
+  }
+  if (domestic === overseas) return `按归属地库，两个出口都在${name(domestic) || "同一国家或地区"}，可能是运营商的多个出口，也可能是同地区的代理`;
+  return hidePlaces ? "按归属地库，两个出口在不同的国家或地区" : `按归属地库，国内出口在${name(domestic)}，海外出口在${name(overseas)}`;
+}
+
+// Compare observed exits of each family, plus WebRTC against the HTTP exits.
+export function diagnose(rows, ipv6 = {}, display = (ip) => ip, { hidePlaces = false } = {}) {
   const comparable = (row) => {
     if (row?.state !== "success" || !row.result) return;
     if (!(row.special ?? reservedLabel(row.result))) return row.result;
@@ -323,6 +358,8 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip) {
   if (ok("domestic") && ok("overseas")) {
     const same = ok("domestic").ip === ok("overseas").ip;
     lines.push({ route: same ? "same" : "different", tone: "info", text: same ? "国内和海外检测使用同一个出口" : "国内和海外检测使用不同出口" });
+    const place = placeLine(rows.domestic.country, rows.overseas.country, same, hidePlaces);
+    if (place) lines.push({ tone: "info", text: place });
   } else if (["domestic", "overseas"].some((key) => rows[key]?.state === "success" && !ok(key))) {
     lines.push({ tone: "warn", text: "检测到特殊用途地址，无法判断公网出口是否一致" });
   } else if (pending("domestic") || pending("overseas")) {
@@ -342,7 +379,7 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip) {
       lines.push({ tone: "info", text: `${peers.map(([label]) => label).join("、")}出口未落在 Google DNS 回显网段内${via}` });
     }
   } else if (rows.google?.state === "error") {
-    lines.push({ tone: "info", text: "未取得 Google DNS 回显网段" });
+    lines.push({ tone: "info", text: "未取得 Google DNS 回显网段" + (rows.overseas?.country === "CN" && !hidePlaces ? "。中国大陆直连通常访问不到 Google，属于正常情况" : "") });
   }
 
   for (const [group, label] of [["aws", "AWS"], ["cloudflare", "Cloudflare"]]) {
@@ -358,6 +395,20 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip) {
     }
   }
 
+  // IPv6 often bypasses a proxy that only handles IPv4, which the IPv4 comparison cannot show.
+  const v6 = (group) => comparable(ipv6[group]);
+  if (v6("domestic") && v6("overseas")) {
+    const split = ok("domestic") && ok("overseas") && ok("domestic").ip !== ok("overseas").ip
+      // Two exits in one country, or in unknown places, may just be one carrier's address pool.
+      && rows.domestic.country && rows.overseas.country && rows.domestic.country !== rows.overseas.country;
+    if (!sameExit(v6("domestic"), v6("overseas"))) lines.push({ tone: "info", text: "IPv6 的国内和海外检测使用不同出口" });
+    else if (split) lines.push({ tone: "warn", text: "IPv4 分了出口，IPv6 的国内和海外却是同一个出口：访问支持 IPv6 的网站时，流量可能绕开分流规则" });
+    else lines.push({ tone: "info", text: "IPv6 的国内和海外检测使用同一个出口" });
+  } else if ((ok("domestic") || ok("overseas")) && ["domestic", "overseas", "google"].every((group) => ipv6[group]?.state === "error")
+    && !Object.values(ipv6).some((row) => row?.state === "success")) {
+    lines.push({ tone: "info", text: "没有检测到 IPv6，当前网络或代理可能只支持 IPv4" });
+  }
+
   for (const [family, familyRows] of [["IPv4", rows], ["IPv6", ipv6]]) {
     const { webrtc, domestic, overseas } = familyRows;
     if (webrtc?.state === "error") {
@@ -369,7 +420,7 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip) {
         continue;
       }
       const matches = [["国内", domestic], ["海外", overseas]]
-        .filter(([, row]) => comparable(row)?.ip === ip)
+        .filter(([, row]) => comparable(row) && sameExit(comparable(row), webrtc.result))
         .map(([label]) => label);
       const domesticOnly = matches.length === 1 && matches[0] === "国内" && comparable(overseas);
       const comparison = matches.length ? `，与${matches.join("、")}检测出口一致`

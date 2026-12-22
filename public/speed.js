@@ -237,6 +237,7 @@ function updateButtons() {
     start.disabled = !!active;
     stop.hidden = active?.card !== card;
   }
+  document.dispatchEvent(new CustomEvent("ip0:speed", { detail: !!active }));
 }
 
 function end(run, message, state = "error") {
@@ -454,6 +455,28 @@ function ndt7(run) {
   worker.postMessage(null);
 }
 
+// Exit checks still in flight would share the line with the test and distort both. They normally
+// finish within seconds; don't hold the test back for a blocked endpoint's full timeout.
+const probeWaitMs = 4000;
+async function probesSettled(run) {
+  if (window.ip0MeasurementsDone !== false) return true;
+  setStatus(run.card, "先等出口检测结束，以免互相影响…");
+  await new Promise((resolve) => {
+    const timer = setTimeout(done, probeWaitMs);
+    function done() {
+      clearTimeout(timer);
+      document.removeEventListener("ip0:measurements-done", done);
+      resolve();
+    }
+    document.addEventListener("ip0:measurements-done", done);
+    run.stop = done;
+  });
+  if (active !== run) return false;
+  run.stop = () => {};
+  setStatus(run.card, "正在准备测速…");
+  return true;
+}
+
 async function start(card) {
   if (!card.open || active) return;
   if (card.dataset.speedEngine === "ndt7") {
@@ -469,6 +492,7 @@ async function start(card) {
   setProgress(card, 0, "正在准备测速");
   setRunPhase(run, "preparing");
   try {
+    if (!await probesSettled(run)) return;
     if (card.dataset.speedEngine === "cloudflare") await cloudflare(run);
     else ndt7(run);
   } catch (error) {

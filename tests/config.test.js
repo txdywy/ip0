@@ -163,6 +163,10 @@ test("the canonical, sitemap and discovery documents agree on the public homepag
   const url = "https://ip0.hackx64.eu.org/";
   assert.ok(page.includes(`<link rel="canonical" href="${url}">`));
   assert.ok(page.includes(`<meta property="og:url" content="${url}">`));
+  assert.ok(page.includes(`<meta property="og:image" content="${url}og.png">`));
+  for (const [file, width] of [["og.png", 1200], ["apple-touch-icon.png", 180]]) {
+    assert.equal(readFileSync(new URL(`../public/${file}`, import.meta.url)).readUInt32BE(16), width, file);
+  }
   assert.equal(page.match(/rel="canonical"/g)?.length, 1);
   assert.ok(read("sitemap.xml").includes(`<loc>${url}</loc>`));
   assert.ok(read("robots.txt").includes(`Sitemap: ${url}sitemap.xml`));

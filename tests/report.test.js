@@ -40,3 +40,22 @@ test("queued rows are omitted and lookup and repeat states remain explicit", () 
   current.sample = { state: "failed" };
   assert.match(reportText([current], options), /归属地查询失败.*复测失败/);
 });
+
+test("a re-check lists what changed, or hints at reused connections when nothing did", () => {
+  const now = (group, ip, before) => ({ ...row(group, ip), sample: { state: "matched", ms: 5 }, previous: before && getAddress(before) });
+  const rows = [now("domestic", "8.8.4.4", "8.8.4.4"), now("overseas", "8.8.8.8", "9.9.9.9"), now("google", "8.8.4.0/24", null)];
+  const full = reportText(rows, options);
+  assert.match(full, /与上次检测相比，海外 IPv4 由 9\.9\.9\.9 变为 8\.8\.8\.8$/);
+  assert.doesNotMatch(reportText(rows, { ...options, safe: true }), /\d\.\d\.\d/);
+  rows[1].previous = rows[1].result;
+  assert.match(reportText(rows, options), /没有变化.*旧连接/);
+  rows[1].state = "loading";
+  assert.doesNotMatch(reportText(rows, options), /与上次/);
+  assert.doesNotMatch(reportText([row("domestic", "8.8.4.4")], options), /与上次/);
+  // A blocked endpoint that answers after switching on a proxy is a change, even if the rest is the same.
+  rows[1].state = "success";
+  rows[1].previous = {};
+  assert.match(reportText(rows, options), /与上次检测相比，海外 IPv4 新取得 8\.8\.8\.8$/);
+  Object.assign(rows[1], { previous: rows[1].result, result: null, state: "error", failure: "未测到 IP" });
+  assert.match(reportText(rows, options), /与上次检测相比，海外 IPv4 这次没有取得结果$/);
+});

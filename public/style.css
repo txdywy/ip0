@@ -206,6 +206,12 @@ h3 { font-size: 1rem; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* Fingers need more room than a mouse pointer. */
+@media (pointer: coarse) {
+  .retry { width: 2.5rem; height: 2.5rem; margin: -.6rem -.6rem -.6rem 0; }
+  .copy { min-width: 3.25rem; min-height: 2.5rem; margin-block: -.25rem; }
+}
+
 @media (max-width: 53rem) {
   .route-summary svg { display: none; }
   .results { grid-template-columns: 1fr; }
