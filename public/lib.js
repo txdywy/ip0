@@ -397,8 +397,10 @@ export function dnsLine(servers, { domestic, overseas }, { hidePlaces = false } 
 }
 
 // What a WebRTC address means next to the page's own exits. Proxies often carry TCP only, and any site
-// can ask for this address. `domestic` and `overseas` are rows; `known` returns a row's public address.
-function webrtcNote(address, { domestic, overseas }, known, family) {
+// can ask for this address. `domestic`, `overseas` and `webrtc` are rows; `known` returns a row's public
+// address. `abroad` is where overseas sites see the visitor, taken from IPv4 when this family has no exit.
+function webrtcNote({ domestic, overseas, webrtc }, known, family, abroad, hidePlaces) {
+  const address = webrtc.result;
   const [home, away] = [known(domestic), known(overseas)];
   const matches = [["国内", home], ["海外", away]].filter(([, exit]) => exit && sameExit(exit, address)).map(([label]) => label);
   // Two exits in one country may just be one carrier's address pool, which leaks nothing.
@@ -407,12 +409,22 @@ function webrtcNote(address, { domestic, overseas }, known, family) {
     return { tone: onePlace ? "info" : "warn", note: "与国内检测出口一致" + (onePlace ? "" : "，与海外出口不同：海外网站可以通过 WebRTC 看到这个地址") };
   }
   if (matches.length) return { tone: "info", note: `与${matches.join("、")}检测出口一致` };
+  const unseen = domestic?.state === "error" && overseas?.state === "error";
+  if (((home && away) || unseen) && webrtc.country && abroad) {
+    const lead = unseen ? `网页请求没有测到 ${family} 出口` : "与国内、海外检测出口均不同";
+    if (webrtc.country === abroad) {
+      return { tone: "info", note: `${lead}，但按归属地库，它和海外出口${hidePlaces ? "在同一个国家或地区" : `都在${countryLabel(abroad)}`}` };
+    }
+    return { tone: "warn", note: (hidePlaces ? "按归属地库，它和海外出口不在同一个国家或地区"
+      : `按归属地库，它在${countryLabel(webrtc.country)}，海外出口却在${countryLabel(abroad)}`) + "：WebRTC 没有走同一条线路，海外网站可以通过它看到这个地址" };
+  }
+  // The place is unknown, or still being looked up.
   if (home && away) {
     // One exit abroad for everything looks like a global proxy, which this address did not go through.
     const outside = sameExit(home, away) && onePlace && overseas.country !== "CN";
     return { tone: outside ? "warn" : "info", note: "与国内、海外检测出口均不同。如果这是你的本地宽带地址，说明 WebRTC 没有经过代理，网站可以看到它" };
   }
-  if (domestic?.state === "error" && overseas?.state === "error") {
+  if (unseen) {
     return { tone: "warn", note: `网页请求却没有测到 ${family} 出口：代理可能没有接管 ${family}，网站可以通过 WebRTC 看到这个地址` };
   }
   return { tone: "info", note: "缺少可比的公网出口" };
@@ -492,7 +504,7 @@ export function diagnose(rows, ipv6 = {}, display = (ip) => ip, { hidePlaces = f
         lines.push({ tone: "warn", text: `WebRTC ${family} STUN 回显 ${display(ip)}，特殊用途地址不参与公网比较` });
         continue;
       }
-      const { tone, note } = webrtcNote(webrtc.result, familyRows, comparable, family);
+      const { tone, note } = webrtcNote(familyRows, comparable, family, familyRows.overseas?.country || rows.overseas?.country, hidePlaces);
       lines.push({ tone, text: `WebRTC ${family} STUN 回显 ${display(ip)}，${note}`, webrtc: family, note });
     }
   }

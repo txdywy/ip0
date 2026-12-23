@@ -421,10 +421,6 @@ async function showGeo(probe) {
   const source = row.querySelector("[data-geo-source]");
   const flag = row.querySelector("[data-flag]");
   geo.hidden = false;
-  if (probe.group === "webrtc") {
-    geo.hidden = true;
-    return;
-  }
   // Private and special-purpose ranges have no meaningful location to look up.
   const reserved = probe.special;
   if (reserved) {
