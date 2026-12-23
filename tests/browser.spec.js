@@ -1411,6 +1411,20 @@ test("NDT7 worker returns results after explicit consent", async ({ context, pag
   await expect(card.locator("[data-speed-status]")).toHaveText("测试完成");
 });
 
+test("WebRTC warns when its address is placed outside the proxy's country", async ({ context, page }) => {
+  await useFixtures(context, ({ hostname, pathname }) => {
+    if (hostname === "ipwho.is" && pathname === "/114.114.114.114") return json({ success: true, country: "中国", country_code: "CN", city: "南京" });
+  }, "114.114.114.114");
+  await open(page);
+  await mainDone(page);
+  await page.locator("#extra-panel summary").click();
+  await page.locator("#enable-webrtc").click();
+  const card = page.locator("#webrtc .address").first();
+  await expect(card.locator("[data-geo-text]")).toHaveText("中国 南京");
+  await expect(card.locator("[data-details]")).toHaveText(/^按归属地库，它在中国，海外出口却在美国：/);
+  await expect(page.locator("#verdict-lines li").filter({ hasText: "WebRTC IPv4" })).toHaveAttribute("data-tone", "warn");
+});
+
 test("WebRTC reads the address from the candidate line when type and address are missing", async ({ context, page }) => {
   await useFixtures(context);
   // Firefox before 126 and Safari 14.0 expose only RTCIceCandidate.candidate.
@@ -1533,9 +1547,11 @@ test("a single-address source rejects CIDR and special-use addresses cannot esta
   expect(hits("ipwho.is/198.18.0.7")).toBe(0);
 });
 
-test("reports the first IPv6 candidate, avoids extra lookups and wraps long addresses", async ({ context, page }) => {
+test("reports the first IPv6 candidate, looks up its place only once enabled and wraps long addresses", async ({ context, page }) => {
   const long = "2606:4700:abcd:1234:5678:90ab:cdef:1234";
-  const hits = await useFixtures(context);
+  const hits = await useFixtures(context, ({ hostname, pathname }) => hostname === "ipwho.is" && decodeURIComponent(pathname) === "/" + long
+    ? json({ success: true, country: "中国", country_code: "CN" }) : undefined);
+  const lookups = () => hits("ipwho.is/" + encodeURIComponent(long)) + hits("ipwho.is/" + long);
   await page.addInitScript((address) => {
     let connections = 0;
     window.RTCPeerConnection = class extends EventTarget {
@@ -1556,10 +1572,14 @@ test("reports the first IPv6 candidate, avoids extra lookups and wraps long addr
   await open(page);
   await mainDone(page);
   await page.locator("#extra-panel summary").click();
+  expect(lookups()).toBe(0);
   await page.locator("#enable-webrtc").click();
   await expect(page.locator("#webrtc [data-ip]").last()).toHaveText(long);
+  await expect(page.locator("#webrtc [data-flag]").last()).toHaveText("🇨🇳");
   await expect(page.locator("#verdict-lines")).toContainText(long);
-  expect(hits("ipwho.is/" + encodeURIComponent(long))).toBe(0);
+  expect(lookups()).toBe(1);
+  // The fixture's IPv6 exits are documentation addresses, so there is nothing to compare this one with.
+  await expect(page.locator("#webrtc [data-details]").last()).toHaveText("缺少可比的公网出口");
   for (const width of [320, 360, 375, 390]) {
     await page.setViewportSize({ width, height: 820 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

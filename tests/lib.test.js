@@ -176,6 +176,26 @@ test("a WebRTC address is judged by what the page's own exits say", () => {
   assert.equal(v6.tone, "warn");
   assert.match(v6.text, /网页请求却没有测到 IPv6 出口/);
   assert.equal(judge(error, { state: "loading" }, "2408:8207::1", "IPv6").tone, "info");
+
+  // Once its place is known, that decides.
+  const placed = (domestic, overseas, webrtc, options) => diagnose({ domestic, overseas, webrtc }, {}, undefined, options).at(-1);
+  const us = row(away, "US");
+  const leak = placed(us, us, row(home, "CN"));
+  assert.equal(leak.tone, "warn");
+  assert.match(leak.note, /^按归属地库，它在中国，海外出口却在美国：WebRTC 没有走同一条线路/);
+  assert.equal(placed(row(home, "CN"), us, row(home2, "CN")).tone, "warn");
+  const pool = placed(us, us, row(away2, "US"));
+  assert.equal(pool.tone, "info");
+  assert.match(pool.note, /都在美国$/);
+  assert.equal(placed(row(home, "CN"), row(home, "CN"), row(home2, "CN")).tone, "info");
+  for (const webrtc of [row(home, "CN"), row(away2, "US")]) {
+    assert.doesNotMatch(placed(us, us, webrtc, { hidePlaces: true }).text, /中国|美国/);
+  }
+  // Without an IPv6 exit, the IPv4 one tells where overseas sites see the visitor.
+  const only6 = (country) => diagnose({ domestic: us, overseas: us }, { domestic: error, overseas: error, webrtc: row("2408:8207::1", country) }).at(-1);
+  assert.equal(only6("CN").tone, "warn");
+  assert.equal(only6("US").tone, "info");
+  assert.match(only6("US").note, /^网页请求没有测到 IPv6 出口，但/);
 });
 
 test("networkDuration reads this request's Resource Timing entry", () => {
